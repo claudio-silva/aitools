@@ -119,12 +119,22 @@ func dropInstall(data *stateData, name string, target Target, kind string) {
 // outside skipKeys.
 func stillNeeded(installs []installEntry, path string, skipKeys map[entryKey]bool) bool {
 	text := resolve(path)
+	removing := map[string]bool{}
+	for key := range skipKeys {
+		removing[key.platform] = true
+	}
 	for i := range installs {
 		e := &installs[i]
 		if e.kind() != "skill" {
 			continue
 		}
 		if skipKeys[e.key()] {
+			continue
+		}
+		// A directory shared by two platforms (codex and agy both use a
+		// project's .agents/skills) stays while the other platform needs it,
+		// unless that platform's agent is no longer installed.
+		if len(removing) > 0 && !removing[e.Platform] && !agentInstalled(e.Platform) {
 			continue
 		}
 		skillDir := e.SkillDir
@@ -136,6 +146,22 @@ func stillNeeded(installs []installEntry, path string, skipKeys map[entryKey]boo
 		}
 	}
 	return false
+}
+
+// dropOrphanedShares removes the records of other platforms' installs whose
+// skill directory was removed because their agent is gone (see stillNeeded).
+func dropOrphanedShares(data *stateData, removedDir string) []string {
+	var dropped []string
+	kept := data.Installs[:0]
+	for _, e := range data.Installs {
+		if e.kind() == "skill" && e.SkillDir == removedDir && !present(removedDir) && !agentInstalled(e.Platform) {
+			dropped = append(dropped, e.Platform)
+			continue
+		}
+		kept = append(kept, e)
+	}
+	data.Installs = kept
+	return dropped
 }
 
 func recordSkillInstall(data *stateData, plan *Plan) {

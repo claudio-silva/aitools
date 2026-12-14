@@ -345,7 +345,7 @@ func TestDiscoverFreeForm(t *testing.T) {
 		mcpNames = append(mcpNames, m.Name+":"+strings.Join(m.Platforms, "+"))
 	}
 	sortStrings(mcpNames)
-	if got := strings.Join(mcpNames, ","); got != "ext:cursor,srv:cursor+codex+claude-code+devin" {
+	if got := strings.Join(mcpNames, ","); got != "ext:cursor,srv:cursor+codex+claude-code+devin+agy+grok" {
 		t.Errorf("mcps = %s", got)
 	}
 }

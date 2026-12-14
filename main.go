@@ -95,8 +95,10 @@ Options:
                          both scopes. For installed, show the project.
   -C, --directory DIR    Project directory for --local. Default: current
                          directory.
-  -p, --platform NAME    cursor, codex, claude-code, or devin. Repeat the flag,
-                         or pass a comma-separated list.
+  -p, --platform NAME    cursor, codex, claude-code, devin, agy (Antigravity),
+                         or grok. Repeat the flag, or pass a comma-separated
+                         list. Default: every platform the tool supports;
+                         agy and grok only when their agent is installed.
   -a, --all              install: every matching tool in the repo. update:
                          every outdated install. uninstall: every recorded
                          install for the selected scope and platforms.
@@ -125,13 +127,17 @@ Install locations:
   codex         $CODEX_HOME/skills        .agents/skills
   claude-code   ~/.claude/skills          .claude/skills
   devin         ~/.config/devin/skills    .devin/skills
+  agy           ~/.gemini/config/skills   .agents/skills
+  grok          $GROK_HOME/skills         .grok/skills
 
   MCP configs
-  Platform      Global                         Local
-  cursor        ~/.cursor/mcp.json             .cursor/mcp.json
-  codex         $CODEX_HOME/config.toml        .codex/config.toml
-  claude-code   ~/.claude.json                 .mcp.json
-  devin         ~/.config/devin/mcp_config.json .devin/mcp_config.json
+  Platform      Global                            Local
+  cursor        ~/.cursor/mcp.json                .cursor/mcp.json
+  codex         $CODEX_HOME/config.toml           .codex/config.toml
+  claude-code   ~/.claude.json                    .mcp.json
+  devin         ~/.config/devin/mcp_config.json   .devin/mcp_config.json
+  agy           ~/.gemini/config/mcp_config.json  .agents/mcp_config.json
+  grok          $GROK_HOME/config.toml            .grok/config.toml
 
 Notes:
   installed displays:
@@ -140,7 +146,7 @@ Notes:
     ▲ for managed tools that can be updated.
   Version numbers have the vYYMMDDHHmm format, which is derived from the tool
   files' modification time (whichever file is newer).
-  $CODEX_HOME defaults to ~/.codex
+  $CODEX_HOME defaults to ~/.codex, $GROK_HOME to ~/.grok.
   MCP servers can ship scripts or native binaries; a repository can ship one
   binary per OS and CPU as bin/<name>-<os>-<arch>.
   Removed and rewritten files of the last run are kept in

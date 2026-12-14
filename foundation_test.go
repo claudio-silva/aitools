@@ -332,3 +332,10 @@ func TestSelfUpdateNoDowngrade(t *testing.T) {
 		t.Error("explicit version not installed")
 	}
 }
+
+func chmodX(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Chmod(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}

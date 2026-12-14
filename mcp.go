@@ -48,9 +48,14 @@ func mcpConfigPath(platform, scope, project string) string {
 			return filepath.Join(project, ".codex", "config.toml")
 		case "claude-code":
 			return filepath.Join(project, ".mcp.json")
-		default:
+		case "devin":
 			return filepath.Join(project, ".devin", "mcp_config.json")
+		case "agy":
+			return filepath.Join(project, ".agents", "mcp_config.json")
+		case "grok":
+			return filepath.Join(project, ".grok", "config.toml")
 		}
+		die("unknown platform %q", platform)
 	}
 	switch platform {
 	case "cursor":
@@ -59,9 +64,15 @@ func mcpConfigPath(platform, scope, project string) string {
 		return filepath.Join(codexHome(), "config.toml")
 	case "claude-code":
 		return filepath.Join(homeDir(), ".claude.json")
-	default:
+	case "devin":
 		return filepath.Join(homeDir(), ".config", "devin", "mcp_config.json")
+	case "agy":
+		return filepath.Join(agyHome(), "mcp_config.json")
+	case "grok":
+		return filepath.Join(grokHome(), "config.toml")
 	}
+	die("unknown platform %q", platform)
+	return ""
 }
 
 func binaryDir() string {
@@ -745,7 +756,7 @@ func mcpsByName(servers []*McpServer) map[string]*McpServer {
 
 func platformsForMcp(server *McpServer, filter []string, strict bool) []string {
 	if filter == nil {
-		return server.Platforms
+		return defaultPlatforms(server.Platforms)
 	}
 	var unsupported []string
 	for _, name := range filter {

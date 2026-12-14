@@ -5,12 +5,12 @@ import (
 	"path/filepath"
 )
 
-var platformOrder = []string{"cursor", "codex", "claude-code", "devin"}
+var platformOrder = []string{"cursor", "codex", "claude-code", "devin", "agy", "grok"}
 
 var skipDirNames = map[string]bool{"__pycache__": true, ".git": true}
 
 // variables is ordered longest-first so $SKILLS_DIR expands before $SKILL_DIR.
-var variables = []string{"SKILLS_DIR", "SKILL_DIR", "PLATFORM_HOME", "CODEX_HOME", "HOME"}
+var variables = []string{"SKILLS_DIR", "SKILL_DIR", "PLATFORM_HOME", "CODEX_HOME", "GROK_HOME", "HOME"}
 
 type Skill struct {
 	Name      string
@@ -66,6 +66,20 @@ func codexHome() string {
 	return filepath.Join(homeDir(), ".codex")
 }
 
+// grokHome is $GROK_HOME, default ~/.grok (Grok Build's config home).
+func grokHome() string {
+	if raw := os.Getenv("GROK_HOME"); raw != "" {
+		return expandHome(raw)
+	}
+	return filepath.Join(homeDir(), ".grok")
+}
+
+// agyHome is Antigravity's user configuration directory. agy has no override
+// variable: it always derives it from the home directory.
+func agyHome() string {
+	return filepath.Join(homeDir(), ".gemini", "config")
+}
+
 func stateFile() string {
 	return filepath.Join(stateRoot(), "ai-tools", "installs.json")
 }
@@ -93,6 +107,10 @@ func platformPaths(platform, scope, project string) (string, string) {
 			return filepath.Join(project, ".claude", "skills"), filepath.Join(project, ".claude")
 		case "devin":
 			return filepath.Join(project, ".devin", "skills"), filepath.Join(project, ".devin")
+		case "agy":
+			return filepath.Join(project, ".agents", "skills"), filepath.Join(project, ".agents")
+		case "grok":
+			return filepath.Join(project, ".grok", "skills"), filepath.Join(project, ".grok")
 		}
 	}
 	h := homeDir()
@@ -105,6 +123,10 @@ func platformPaths(platform, scope, project string) (string, string) {
 		return filepath.Join(h, ".claude", "skills"), filepath.Join(h, ".claude")
 	case "devin":
 		return filepath.Join(h, ".config", "devin", "skills"), filepath.Join(h, ".config", "devin")
+	case "agy":
+		return filepath.Join(agyHome(), "skills"), agyHome()
+	case "grok":
+		return filepath.Join(grokHome(), "skills"), grokHome()
 	}
 	die("unknown platform %q", platform)
 	return "", ""

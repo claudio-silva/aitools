@@ -64,6 +64,7 @@ func variablesFor(target Target) map[string]string {
 		"SKILLS_DIR":    target.SkillsDir,
 		"PLATFORM_HOME": target.PlatformHome,
 		"CODEX_HOME":    codexHome(),
+		"GROK_HOME":     grokHome(),
 		"HOME":          homeDir(),
 	}
 }
@@ -107,11 +108,14 @@ func allowedRoots(target Target) []string {
 		target.SkillsDir,
 		target.PlatformHome,
 		codexHome(),
+		grokHome(),
 		filepath.Join(h, ".cursor"),
 		filepath.Join(h, ".codex"),
 		filepath.Join(h, ".claude"),
 		filepath.Join(h, ".config", "devin"),
 		filepath.Join(h, ".agents"),
+		agyHome(),
+		filepath.Join(h, ".grok"),
 	}
 	if target.Project != "" {
 		roots = append(roots, target.Project)
@@ -138,6 +142,13 @@ func protectedPaths(target Target) map[string]bool {
 		filepath.Join(h, ".config", "devin", "skills"),
 		filepath.Join(h, ".agents"),
 		filepath.Join(h, ".agents", "skills"),
+		filepath.Join(h, ".gemini"),
+		agyHome(),
+		filepath.Join(agyHome(), "skills"),
+		grokHome(),
+		filepath.Join(grokHome(), "skills"),
+		filepath.Join(h, ".grok"),
+		filepath.Join(h, ".grok", "skills"),
 	}
 	if target.Project != "" {
 		p := target.Project
@@ -152,6 +163,8 @@ func protectedPaths(target Target) map[string]bool {
 			filepath.Join(p, ".claude", "skills"),
 			filepath.Join(p, ".devin"),
 			filepath.Join(p, ".devin", "skills"),
+			filepath.Join(p, ".grok"),
+			filepath.Join(p, ".grok", "skills"),
 		)
 	}
 	set := map[string]bool{}
@@ -735,7 +748,7 @@ func planUninstall(skillName string, target Target, m *manifest, data *stateData
 
 func platformsForSkill(skill Skill, filter []string, strict bool) []string {
 	if filter == nil {
-		return skill.Platforms
+		return defaultPlatforms(skill.Platforms)
 	}
 	var unsupported []string
 	for _, name := range filter {
@@ -986,6 +999,9 @@ func skillCmdUninstall(args *cliArgs, cat *catalog, names []string, data *stateD
 		applyPlan(plan, args.dryRun)
 		if !args.dryRun {
 			dropInstall(data, plan.Skill.Name, plan.Target, "skill")
+			for _, platform := range dropOrphanedShares(data, resolve(plan.Target.SkillDir)) {
+				fmt.Printf("  dropped the %s record for %s: its agent is not installed and its directory is gone\n", platform, plan.Skill.Name)
+			}
 			saveState(data)
 		}
 	}
