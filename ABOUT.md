@@ -33,7 +33,7 @@ Put an `aitools.json` next to `SKILL.md`, or describe the skill under `skills.<n
 }
 ```
 
-- `platforms` — the platforms this skill supports: `cursor`, `codex`, `claude-code`, `devin`. Omitted means all.
+- `platforms`: the platforms this skill supports: `cursor`, `codex`, `claude-code`, `devin`, `agy`, `grok`. Omitted means all.
 - `exclude` — paths or globs, relative to the skill directory, left out of the default copy. A match on a directory excludes everything under it.
 - `files` — placements beyond the default copy. Each entry is `{"from", "to", "platforms"}`; only `from` is required:
   - `from` is a file, a directory, or a glob such as `te-agents/*.toml`. It stays inside the skill directory and cannot contain `..` or `**`. Its files are taken out of the default copy and installed only as this entry says.
@@ -51,9 +51,10 @@ Variables in `to` and `remove` (longer names expand first):
 | `$SKILLS_DIR` | Platform skills directory for this install |
 | `$PLATFORM_HOME` | Config root for this platform and scope (e.g. global cursor is `~/.cursor`, local codex is `<project>/.codex`) |
 | `$CODEX_HOME` | Codex user config directory, in both scopes |
+| `$GROK_HOME` | Grok user config directory, in both scopes |
 | `$HOME` | Home directory |
 
-`to` and `remove` must expand to an absolute path inside the selected platform directories, `$CODEX_HOME`, or the project directory — never the home directory, a platform config root, a skills directory, or `$CODEX_HOME/agents` itself.
+`to` and `remove` must expand to an absolute path inside the selected platform directories, `$CODEX_HOME`, `$GROK_HOME`, or the project directory — never the home directory, a platform config root, a skills directory, or `$CODEX_HOME/agents` itself.
 
 Other installers ignore `aitools.json`: `npx skills add` copies the skill directory as-is and leaves `files` placements to the skill itself. A skill that needs a placed file can check for it on first use and place it from its own directory.
 
@@ -72,11 +73,11 @@ An MCP server is a directory whose `aitools.json` has a `settings` key — any d
 }
 ```
 
-- `settings` (required) — the object written into each platform's MCP config under `mcpServers.<name>` (JSON) or `mcp_servers.<name>` (Codex TOML).
-- `platforms` (optional) — subset of `cursor`, `codex`, `claude-code`, `devin`. Omitted means all.
+- `settings` (required) — the object written into each platform's MCP config under `mcpServers.<name>` (JSON) or `mcp_servers.<name>` (Codex and Grok TOML).
+- `platforms` (optional): a subset of `cursor`, `codex`, `claude-code`, `devin`, `agy`, `grok`. Omitted means all.
 - `files` (optional) — payload paths relative to the server directory, copied to `~/.local/share/ai-tools/mcp/<name>/`. Entries are strings or `{"from", "to"}` objects, where `to` may use `$SERVER_DIR` and `$HOME`.
 - `message` (optional) — shown after install.
-- `bin/<name>` (optional) — a shipped binary, copied to `~/bin` or `~/.local/bin` on install.
+- `bin/<name>-<os>-<arch>` or `bin/<name>` (optional): a shipped binary, copied to `~/bin` or `~/.local/bin` on install. See [Binaries for several platforms](#binaries-for-several-platforms).
 
 Three shapes, in order of how much they ship:
 
@@ -87,6 +88,10 @@ Three shapes, in order of how much they ship:
 Placeholders in `settings` string values: `$BINARY` is the installed binary path, `$SERVER_DIR` the managed payload directory. Any other `$NAME` is filled from the environment at install time — on a TTY the user is prompted for missing values (an empty answer leaves the placeholder), and `--raw` writes placeholders as-is.
 
 Unknown keys are rejected.
+
+### Binaries for several platforms
+
+A binary server can ship one binary per operating system and CPU, named `bin/<name>-<os>-<arch>` with Go's names for both (`darwin`, `linux`; `arm64`, `amd64`), for example `bin/imagen-linux-amd64`. On install, `aitools` picks the file for the running system and falls back to `bin/<name>`. The convention needs no manifest key, so aitools versions older than 0.3.0 still read the repository; they only use `bin/<name>`, so keep shipping it while users run those versions.
 
 ## The root aitools.json
 
@@ -127,6 +132,8 @@ Skills:
 | codex | `$CODEX_HOME/skills` | `.agents/skills` |
 | claude-code | `~/.claude/skills` | `.claude/skills` |
 | devin | `~/.config/devin/skills` | `.devin/skills` |
+| agy | `~/.gemini/config/skills` | `.agents/skills` |
+| grok | `$GROK_HOME/skills` | `.grok/skills` |
 
 MCP configs:
 
@@ -136,8 +143,10 @@ MCP configs:
 | codex | `$CODEX_HOME/config.toml` | `.codex/config.toml` |
 | claude-code | `~/.claude.json` | `.mcp.json` |
 | devin | `~/.config/devin/mcp_config.json` | `.devin/mcp_config.json` |
+| agy | `~/.gemini/config/mcp_config.json` | `.agents/mcp_config.json` |
+| grok | `$GROK_HOME/config.toml` | `.grok/config.toml` |
 
-`$CODEX_HOME` defaults to `~/.codex`. Shipped binaries go to `~/bin` when it exists and is writable, else `~/.local/bin`. Multi-file MCP payloads (Python/JS trees, data files) go to the managed directory `~/.local/share/ai-tools/mcp/<name>/` — never into the user's bin directories — and `settings` reference it as `$SERVER_DIR`.
+`$CODEX_HOME` defaults to `~/.codex` and `$GROK_HOME` to `~/.grok`. Shipped binaries go to `~/bin` when it exists and is writable, else `~/.local/bin`. Multi-file MCP payloads (Python/JS trees, data files) go to the managed directory `~/.local/share/ai-tools/mcp/<name>/` — never into the user's bin directories — and `settings` reference it as `$SERVER_DIR`.
 
 ## Install semantics
 
@@ -177,7 +186,7 @@ aitools setup [--remove]
 | `-g`, `--global` | User-level directories (default for install/update/uninstall) |
 | `-l`, `--local` | Project directories |
 | `-C`, `--directory DIR` | Project directory for `--local` (default: cwd) |
-| `-p`, `--platform NAME` | `cursor`, `codex`, `claude-code`, `devin` — repeat or comma-separate |
+| `-p`, `--platform NAME` | `cursor`, `codex`, `claude-code`, `devin`, `agy`, `grok`; repeat or comma-separate |
 | `-a`, `--all` | Every matching tool (install), every outdated install (update), every recorded install (uninstall) |
 | `-n`, `--dry-run` | Print planned changes without touching files |
 | `-f`, `--force` | `install`: replace a foreign tool occupying the destination. `uninstall`: also remove copies with no install record |

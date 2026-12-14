@@ -1,5 +1,21 @@
 # Implementation plan: remote synchronization in `aitools`
 
+## Status
+
+Milestones 1 to 5 are implemented in 0.3.0 (not yet released). Sync of skills was tested against a Linux server in both directions; rules and MCP servers were tested there in dry runs only. Still open:
+
+- publish the 0.3.0 release with Linux assets, then test `--bootstrap` and `--auto-update` against it (both depend on a published release);
+- test a real `--overwrite` removal and the confirmation prompt against a server.
+
+Decisions made during implementation, which supersede the sections below where they differ:
+
+- **Scope needs the agent on both hosts.** A platform is synced only when its agent is installed on the source and on the target (sections 3.2 and 4 said target only). Otherwise an inbound `--overwrite` from a host without Cursor removed every managed Cursor skill on the target, because "no Cursor items exported" looked like "Cursor items deleted".
+- **Default platforms for agy and grok.** Without `--platform`, `install` targets the four original platforms as before, plus agy and grok only when their agent is installed, so `aitools` does not create `~/.gemini` or `~/.grok` on machines that don't use them.
+- **No separate `plan` peer command.** `sync-peer apply --plan-only` returns the plan as JSON; `sync-peer apply --expect=<digest>` applies it (section 5).
+- **Portable sources.** An install record whose source is a local checkout on the source host is exported as the checkout's `origin` URL, or with no source when it has none. A record whose source differs on the target is refreshed without touching files.
+- **Identical foreign rules files are adopted.** A rules file on the target with exactly the source's content is recorded in `rules.json` without `--force`, since no file changes.
+- **Bundle version field.** The manifest's format field is `bundle` (section 7 example used `protocol`).
+
 ## 1. Objective
 
 Add a peer-to-peer synchronization feature to `aitools`:
