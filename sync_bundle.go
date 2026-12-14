@@ -69,6 +69,7 @@ const (
 	rootServer   = "server"   // the MCP server payload directory
 	rootBinary   = "binary"   // the MCP server binary (Rel is empty)
 	rootRule     = "rule"     // the rules artifact (Rel is empty for a file artifact)
+	rootStash    = "stash"    // a per-system MCP binary kept for onward syncs (Rel is its file name)
 )
 
 type bundleFile struct {
@@ -116,9 +117,17 @@ func cleanRel(rel string, allowEmpty bool) bool {
 // file's src must be set; hashes and modes are filled in here.
 func writeBundle(w io.Writer, m *bundleManifest) error {
 	n := 0
+	// a file several items share (an MCP binary installed for three agents)
+	// is stored once
+	bySrc := map[string]bundleFile{}
+	var unique []bundleFile
 	for i := range m.Items {
 		for j := range m.Items[i].Files {
 			f := &m.Items[i].Files[j]
+			if prev, ok := bySrc[f.src]; ok {
+				f.Archive, f.SHA256, f.Mode = prev.Archive, prev.SHA256, prev.Mode
+				continue
+			}
 			st, err := os.Stat(f.src)
 			if err != nil {
 				return err
@@ -134,6 +143,8 @@ func writeBundle(w io.Writer, m *bundleManifest) error {
 			f.Archive = fmt.Sprintf("files/%05d", n)
 			f.SHA256 = sum
 			f.Mode = uint32(st.Mode().Perm())
+			bySrc[f.src] = *f
+			unique = append(unique, *f)
 		}
 	}
 	raw, err := json.Marshal(m)
@@ -148,11 +159,9 @@ func writeBundle(w io.Writer, m *bundleManifest) error {
 	if _, err := tw.Write(raw); err != nil {
 		return err
 	}
-	for _, item := range m.Items {
-		for _, f := range item.Files {
-			if err := writeTarFile(tw, f); err != nil {
-				return err
-			}
+	for _, f := range unique {
+		if err := writeTarFile(tw, f); err != nil {
+			return err
 		}
 	}
 	if err := tw.Close(); err != nil {
@@ -202,7 +211,7 @@ func readBundle(r io.Reader, dir string) *bundleManifest {
 	if m.Bundle != bundleFormat {
 		die("sync bundle format %d is not supported (expected %d); update aitools on both hosts", m.Bundle, bundleFormat)
 	}
-	expected := map[string]*bundleFile{}
+	expected := map[string][]*bundleFile{}
 	for i := range m.Items {
 		item := &m.Items[i]
 		if !contains([]string{"skill", "mcp", "rule"}, item.Kind) || !contains(platformOrder, item.Platform) || item.Scope != "global" {
@@ -217,10 +226,10 @@ func readBundle(r io.Reader, dir string) *bundleManifest {
 			if !cleanRel(f.Rel, allowEmpty) || !strings.HasPrefix(f.Archive, "files/") || !cleanRel(f.Archive, false) {
 				die("sync bundle: unsafe path %q", f.Rel)
 			}
-			if expected[f.Archive] != nil {
-				die("sync bundle: duplicate entry %s", f.Archive)
+			if prev := expected[f.Archive]; len(prev) > 0 && (prev[0].SHA256 != f.SHA256 || prev[0].Mode != f.Mode) {
+				die("sync bundle: inconsistent entries for %s", f.Archive)
 			}
-			expected[f.Archive] = f
+			expected[f.Archive] = append(expected[f.Archive], f)
 		}
 	}
 	for {
@@ -231,10 +240,11 @@ func readBundle(r io.Reader, dir string) *bundleManifest {
 		if err != nil {
 			die("sync bundle: %v", err)
 		}
-		f := expected[hdr.Name]
-		if f == nil || hdr.Typeflag != tar.TypeReg {
+		files := expected[hdr.Name]
+		if len(files) == 0 || hdr.Typeflag != tar.TypeReg {
 			die("sync bundle: unexpected entry %q", hdr.Name)
 		}
+		f := files[0]
 		if f.src != "" {
 			die("sync bundle: duplicate entry %s", hdr.Name)
 		}
@@ -258,10 +268,12 @@ func readBundle(r io.Reader, dir string) *bundleManifest {
 			die("sync bundle: checksum mismatch for %s", hdr.Name)
 		}
 		os.Chmod(dest, os.FileMode(f.Mode&0o777))
-		f.src = dest
+		for _, g := range files {
+			g.src = dest
+		}
 	}
-	for name, f := range expected {
-		if f.src == "" {
+	for name, files := range expected {
+		if files[0].src == "" {
 			die("sync bundle: %s is missing", name)
 		}
 	}

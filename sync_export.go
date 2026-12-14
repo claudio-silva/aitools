@@ -272,6 +272,15 @@ func exportMcp(e installEntry, target runtimeInfo) (bundleItem, error) {
 			}
 		}
 		item.Files = append(item.Files, bundleFile{Root: rootBinary, src: src})
+		// the per-system variants travel too, so the target can sync onward
+		if entries, err := os.ReadDir(binaryStashDir(e.Name)); err == nil {
+			for _, s := range entries {
+				p := filepath.Join(binaryStashDir(e.Name), s.Name())
+				if s.Type().IsRegular() && runtimeSuffixRe.MatchString(strings.TrimPrefix(s.Name(), e.Name)) {
+					item.Files = append(item.Files, bundleFile{Root: rootStash, Rel: s.Name(), src: p})
+				}
+			}
+		}
 	}
 	if e.ServerDir != "" {
 		if !isDir(e.ServerDir) {

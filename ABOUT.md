@@ -105,7 +105,7 @@ mcp/imagen/
 ```
 
 - **Install:** `aitools` copies the file for the running system to the user's bin directory, falling back to `bin/<name>` when there is none. It also keeps every `<name>-<os>-<arch>` file of the installed version in `~/.local/share/ai-tools/binaries/<name>/`.
-- **Sync:** a machine with another operating system or CPU receives the matching file from that copy, so it gets the same version as the source's install. When no file matches, sync leaves the server out with a note.
+- **Sync:** a machine with another operating system or CPU receives the matching file from that copy, so it gets the same version as the source's install. The target also receives the other variants, so it can sync the server onward to a third system. When no file matches, sync leaves the server out with a note.
 - **Compatibility:** the convention needs no manifest key, so aitools versions older than 0.3.0 still read the repository. They only use `bin/<name>`, so keep shipping it while users run those versions. `bin/<name>` is never sent to another system, because its target system is unknown.
 
 ## The root aitools.json

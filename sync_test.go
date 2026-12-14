@@ -541,3 +541,50 @@ func TestStashBinaries(t *testing.T) {
 		t.Error("stash not dropped")
 	}
 }
+
+func TestSyncCarriesStashOnward(t *testing.T) {
+	src := newHost(t, "claude-code", "codex")
+	dst := newHost(t, "claude-code", "codex")
+	src.use()
+	bin := src.path(".local/bin/srv")
+	writeFile(t, bin, "native")
+	writeFile(t, filepath.Join(binaryStashDir("srv"), "srv-plan9-mips"), "plan9 binary")
+	data := loadState()
+	for _, p := range []string{"claude-code", "codex"} {
+		cfg := mcpConfigPath(p, "global", "")
+		writeServer(cfg, "srv", map[string]any{"command": resolve(bin)})
+		data.Installs = append(data.Installs, installEntry{Kind: "mcp", Name: "srv", Platform: p, Scope: "global",
+			ConfigPath: resolve(cfg), BinaryPath: resolve(bin)})
+	}
+	saveState(data)
+
+	bundle := export(src, dst, "mcp")
+	// two items share the binary and the stash file: each is stored once
+	tr := tar.NewReader(mustGzip(t, bundle))
+	entries := 0
+	for {
+		if _, err := tr.Next(); err != nil {
+			break
+		}
+		entries++
+	}
+	if entries != 3 { // manifest, binary, stash file
+		t.Errorf("archive entries = %d, want 3", entries)
+	}
+	apply(dst, bundle, modeMerge, false)
+	// the target can now sync the server to a plan9 machine
+	dst.use()
+	m := buildExport(syncSelection{Kinds: []string{"mcp"}, Target: runtimeInfo{OS: "plan9", Arch: "mips", Agents: []string{"codex"}}})
+	if len(m.Items) != 1 || len(m.Withheld) != 0 || readFile(m.Items[0].Files[0].src) != "plan9 binary" {
+		t.Errorf("onward export: items %+v withheld %+v", m.Items, m.Withheld)
+	}
+}
+
+func mustGzip(t *testing.T, b []byte) *gzip.Reader {
+	t.Helper()
+	r, err := gzip.NewReader(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}

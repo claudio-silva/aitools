@@ -2,10 +2,9 @@
 
 ## Status
 
-Milestones 1 to 5 are implemented in 0.3.0 (not yet released). Sync of skills was tested against a Linux server in both directions; rules and MCP servers were tested there in dry runs only. Still open:
+Milestones 1 to 5 are implemented in 0.3.0 (not yet released). Tested against a Linux server: skills and MCP servers (macOS to Linux binaries included) in both directions, overwrite removals with and without `--yes`, and rules in dry runs. Still open:
 
 - publish the 0.3.0 release with Linux assets, then test `--bootstrap` and `--auto-update` against it (both depend on a published release);
-- test a real `--overwrite` removal and the confirmation prompt against a server.
 
 Decisions made during implementation, which supersede the sections below where they differ:
 
@@ -14,7 +13,7 @@ Decisions made during implementation, which supersede the sections below where t
 - **No separate `plan` peer command.** `sync-peer apply --plan-only` returns the plan as JSON; `sync-peer apply --expect=<digest>` applies it (section 5).
 - **Portable sources.** An install record whose source is a local checkout on the source host is exported as the checkout's `origin` URL, or with no source when it has none. A record whose source differs on the target is refreshed without touching files.
 - **Identical foreign rules files are adopted.** A rules file on the target with exactly the source's content is recorded in `rules.json` without `--force`, since no file changes.
-- **MCP binaries across systems (replaces section 13's "same runtime only").** Install keeps every `bin/<name>-<os>-<arch>` of the installed version in `~/.local/share/ai-tools/binaries/<name>/`. Sync sends the target's variant from there, so it matches the installed version without fetching the repository. Without a matching variant, the server is withheld: the manifest lists it under `withheld`, the target notes it, and `--overwrite` does not prune the target's copy.
+- **MCP binaries across systems (replaces section 13's "same runtime only").** Install keeps every `bin/<name>-<os>-<arch>` of the installed version in `~/.local/share/ai-tools/binaries/<name>/`. Sync sends the target's variant from there, so it matches the installed version without fetching the repository. Without a matching variant, the server is withheld: the manifest lists it under `withheld`, the target notes it, and `--overwrite` does not prune the target's copy. The other variants travel with the server (root `stash`), so the target can sync onward; identical files are stored once per bundle.
 - **Rules are a third kind of tool**, managed through sync only; installing rules from repositories is not designed yet.
 - - **Bundle version field.** The manifest's format field is `bundle` (section 7 example used `protocol`).
 

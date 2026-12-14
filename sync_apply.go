@@ -390,13 +390,20 @@ func (pl *planner) planMcp(item bundleItem, target Target, data *stateData) {
 		return
 	}
 	var binFile *bundleFile
-	var payloadFiles []bundleFile
+	var payloadFiles, stashFiles []bundleFile
 	for i := range item.Files {
 		switch item.Files[i].Root {
 		case rootBinary:
 			binFile = &item.Files[i]
 		case rootServer:
 			payloadFiles = append(payloadFiles, item.Files[i])
+		case rootStash:
+			f := item.Files[i]
+			if strings.Contains(f.Rel, "/") || !runtimeSuffixRe.MatchString(strings.TrimPrefix(f.Rel, item.Name)) || !strings.HasPrefix(f.Rel, item.Name) {
+				pl.conflict("%s: unexpected binary name %q", label, f.Rel)
+				return
+			}
+			stashFiles = append(stashFiles, f)
 		default:
 			pl.conflict("%s: unexpected file root %q", label, item.Files[i].Root)
 			return
@@ -455,6 +462,13 @@ func (pl *planner) planMcp(item bundleItem, target Target, data *stateData) {
 			}
 		}
 	}
+	stashKeep := map[string]bool{}
+	for _, f := range stashFiles {
+		stashKeep[f.Rel] = true
+		if !hasContent(filepath.Join(binaryStashDir(item.Name), f.Rel), f.SHA256) {
+			differs = true
+		}
+	}
 	settings := replacePlaceholders(deepCopy(item.Settings), mapping).(map[string]any)
 	if !differs {
 		current := map[string]any(nil)
@@ -502,6 +516,24 @@ func (pl *planner) planMcp(item bundleItem, target Target, data *stateData) {
 					die("cannot create %s: %v", displayLink(filepath.Dir(p)), err)
 				}
 				copyFile(f.src, p)
+			}
+		}
+		if len(stashFiles) > 0 {
+			dir := binaryStashDir(item.Name)
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				die("cannot create %s: %v", displayLink(dir), err)
+			}
+			if entries, err := os.ReadDir(dir); err == nil {
+				for _, e := range entries {
+					if !stashKeep[e.Name()] {
+						os.RemoveAll(filepath.Join(dir, e.Name()))
+					}
+				}
+			}
+			for _, f := range stashFiles {
+				if p := filepath.Join(dir, f.Rel); !hasContent(p, f.SHA256) {
+					copyFile(f.src, p)
+				}
 			}
 		}
 		writeServer(config, item.Name, settings)
