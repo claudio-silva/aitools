@@ -176,13 +176,45 @@ func atomicWrite(path, text string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		die("cannot create %s: %v", display(filepath.Dir(path)), err)
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(text), 0o644); err != nil {
+	// keep the existing file's permissions: agent configs often hold secrets
+	// and are deliberately private
+	mode := os.FileMode(0o644)
+	if st, err := os.Stat(path); err == nil {
+		mode = st.Mode().Perm()
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
 		die("cannot write %s: %v", display(path), err)
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	tmpName := tmp.Name()
+	_, werr := tmp.WriteString(text)
+	if cerr := tmp.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = os.Chmod(tmpName, mode)
+	}
+	if werr != nil {
+		os.Remove(tmpName)
+		die("cannot write %s: %v", display(path), werr)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		os.Remove(tmpName)
 		die("cannot write %s: %v", display(path), err)
 	}
+}
+
+// writeKept rewrites a file aitools does not own outright (agent configs,
+// install records), saving the previous version in the trash first. An
+// unchanged file is left alone.
+func writeKept(path, text string) {
+	if isFile(path) {
+		if old, err := os.ReadFile(path); err == nil && string(old) == text {
+			return
+		}
+	}
+	saveVersion(path)
+	atomicWrite(path, text)
 }
 
 func readFile(path string) string {

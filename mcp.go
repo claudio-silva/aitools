@@ -223,8 +223,33 @@ func deepCopy(v any) any {
 
 // --- TOML (codex config) -----------------------------------------------------
 
+// tomlString renders a TOML basic string, escaping quotes, backslashes, and
+// control characters (a secret with a newline must not break the file).
 func tomlString(value string) string {
-	return "\"" + strings.ReplaceAll(strings.ReplaceAll(value, "\\", "\\\\"), "\"", "\\\"") + "\""
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range value {
+		switch r {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if r < 0x20 || r == 0x7f {
+				fmt.Fprintf(&b, `\u%04X`, r)
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }
 
 func tomlValue(value any) string {
@@ -236,6 +261,12 @@ func tomlValue(value any) string {
 		return "false"
 	case float64, int, int64:
 		return fmt.Sprintf("%v", v)
+	case map[string]any:
+		var parts []string
+		for _, key := range sortedKeys(v) {
+			parts = append(parts, tomlKey(key)+" = "+tomlValue(v[key]))
+		}
+		return "{ " + strings.Join(parts, ", ") + " }"
 	case []any:
 		var parts []string
 		for _, item := range v {
@@ -244,6 +275,15 @@ func tomlValue(value any) string {
 		return "[" + strings.Join(parts, ", ") + "]"
 	}
 	return tomlString(fmt.Sprintf("%v", value))
+}
+
+var bareKeyRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+func tomlKey(key string) string {
+	if bareKeyRe.MatchString(key) {
+		return key
+	}
+	return tomlString(key)
 }
 
 func settingsToToml(name string, settings map[string]any) string {
@@ -255,13 +295,13 @@ func settingsToToml(name string, settings map[string]any) string {
 			nested[key] = sub
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("%s = %s", key, tomlValue(value)))
+		lines = append(lines, fmt.Sprintf("%s = %s", tomlKey(key), tomlValue(value)))
 	}
 	for _, nestedKey := range sortedKeys(nested) {
 		lines = append(lines, "")
-		lines = append(lines, fmt.Sprintf("[mcp_servers.%s.%s]", name, nestedKey))
+		lines = append(lines, fmt.Sprintf("[mcp_servers.%s.%s]", name, tomlKey(nestedKey)))
 		for _, key := range sortedKeys(nested[nestedKey]) {
-			lines = append(lines, fmt.Sprintf("%s = %s", key, tomlValue(nested[nestedKey][key])))
+			lines = append(lines, fmt.Sprintf("%s = %s", tomlKey(key), tomlValue(nested[nestedKey][key])))
 		}
 	}
 	return strings.Join(lines, "\n") + "\n"
@@ -302,37 +342,6 @@ func removeTomlServer(text, name string) string {
 	return cleaned
 }
 
-func tomlServerNames(text string) []string {
-	var names []string
-	for _, m := range mcpSectionRe.FindAllStringSubmatch(text, -1) {
-		if !contains(names, m[1]) {
-			names = append(names, m[1])
-		}
-	}
-	return names
-}
-
-// tomlCommand returns the command value in [mcp_servers.<name>], only from the
-// main section — a command in a subtable like [mcp_servers.<name>.env] does
-// not count.
-func tomlCommand(text, name string) string {
-	header := "[mcp_servers." + name + "]"
-	inSection := false
-	commandRe := regexp.MustCompile(`^command\s*=\s*"([^"]*)"`)
-	for _, line := range strings.Split(text, "\n") {
-		if strings.HasPrefix(line, "[") {
-			inSection = strings.TrimSpace(line) == header
-			continue
-		}
-		if inSection {
-			if m := commandRe.FindStringSubmatch(line); m != nil {
-				return m[1]
-			}
-		}
-	}
-	return ""
-}
-
 // --- JSON configs ------------------------------------------------------------
 
 func jsonServers(path string) map[string]any {
@@ -353,7 +362,8 @@ func configHasServer(path, name string) bool {
 		return false
 	}
 	if strings.HasSuffix(path, ".toml") {
-		return contains(tomlServerNames(readFile(path)), name)
+		_, ok := tomlServers(readFile(path), display(path))[name]
+		return ok
 	}
 	_, ok := jsonServers(path)[name]
 	return ok
@@ -364,6 +374,7 @@ func configCommand(path, name string) string {
 		return ""
 	}
 	if strings.HasSuffix(path, ".toml") {
+		tomlServers(readFile(path), display(path)) // names the file on a parse error
 		return tomlCommand(readFile(path), name)
 	}
 	entry, ok := jsonServers(path)[name].(map[string]any)
@@ -386,6 +397,7 @@ func configEnv(path, name string) map[string]string {
 		return nil
 	}
 	if strings.HasSuffix(path, ".toml") {
+		tomlServers(readFile(path), display(path)) // names the file on a parse error
 		return tomlEnv(readFile(path), name)
 	}
 	entry, ok := jsonServers(path)[name].(map[string]any)
@@ -403,31 +415,6 @@ func configEnv(path, name string) map[string]string {
 		}
 	}
 	return out
-}
-
-// tomlEnv returns the entries of [mcp_servers.<name>.env].
-func tomlEnv(text, name string) map[string]string {
-	header := "[mcp_servers." + name + ".env]"
-	kvRe := regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"((?:[^"\\]|\\.)*)"`)
-	out := map[string]string{}
-	inSection := false
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "[") {
-			inSection = line == header
-			continue
-		}
-		if inSection {
-			if m := kvRe.FindStringSubmatch(line); m != nil {
-				out[m[1]] = tomlUnescape(m[2])
-			}
-		}
-	}
-	return out
-}
-
-func tomlUnescape(s string) string {
-	return strings.ReplaceAll(strings.ReplaceAll(s, `\"`, `"`), `\\`, `\`)
 }
 
 func writeJSONServer(path, name string, settings map[string]any) {
@@ -467,14 +454,14 @@ func writeTomlServer(path, name string, settings map[string]any) {
 	if text != "" && !strings.HasSuffix(text, "\n\n") {
 		text += "\n"
 	}
-	atomicWrite(path, text+block)
+	writeKept(path, text+block)
 }
 
 func removeTomlServerFile(path, name string) {
 	if !exists(path) {
 		return
 	}
-	atomicWrite(path, removeTomlServer(readFile(path), name))
+	writeKept(path, removeTomlServer(readFile(path), name))
 }
 
 func writeServer(path, name string, settings map[string]any) {
@@ -886,6 +873,7 @@ func mcpCmdInstall(args *cliArgs, cat *catalog, names []string, data *stateData,
 			for _, platform := range c.platforms {
 				target := makeTarget(platform, scope, project, c.server.Name)
 				config := mcpConfigPath(platform, scope, project)
+				guardJSONComments(config)
 				current := findEntry(data.Installs, target.key(c.server.Name), "mcp")
 				if configHasServer(config, c.server.Name) && current == nil && !args.force {
 					die("%s already exists in %s and was not installed by this tool",
@@ -1025,6 +1013,7 @@ func mcpCmdUninstall(args *cliArgs, cat *catalog, names []string, data *stateDat
 	skipKeys := map[entryKey]bool{}
 	for _, s := range selected {
 		skipKeys[s.target.key(s.name)] = true
+		guardJSONComments(s.config)
 	}
 	if args.dryRun {
 		fmt.Println("dry-run: no files will be changed")
@@ -1216,6 +1205,9 @@ func mcpCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData, 
 		return false
 	}
 
+	for _, j := range outdated {
+		guardJSONComments(j.config)
+	}
 	if args.dryRun {
 		fmt.Println("dry-run: no files will be changed")
 	}

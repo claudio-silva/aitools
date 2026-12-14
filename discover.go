@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 )
 
@@ -284,6 +285,25 @@ func checkKeys(data map[string]any, rel string, allowed ...string) {
 	}
 }
 
+// runtimeBinaryName is the per-runtime binary file name, e.g. imagen-linux-amd64.
+func runtimeBinaryName(name, goos, goarch string) string {
+	return name + "-" + goos + "-" + goarch
+}
+
+// runtimeBinary picks the MCP server binary for the running OS and CPU:
+// bin/<name>-<os>-<arch> when the repository ships one, else the legacy
+// bin/<name>. "" when neither exists. The convention needs no manifest key,
+// so older aitools versions (which reject unknown keys) still read the repo.
+func runtimeBinary(dir, name string) string {
+	for _, file := range []string{runtimeBinaryName(name, runtime.GOOS, runtime.GOARCH), name} {
+		path := filepath.Join(dir, "bin", file)
+		if isFile(path) {
+			return path
+		}
+	}
+	return ""
+}
+
 // parsePlatforms returns nil when the key is absent: every platform.
 func parsePlatforms(v any, rel string) []string {
 	if v == nil {
@@ -410,15 +430,14 @@ func parseMcpManifest(data map[string]any, rel, name, dir, manifestFile, root, s
 		}
 		message = strings.TrimSpace(s)
 	}
-	binary := filepath.Join(dir, "bin", name)
-	hasBinary := isFile(binary)
-	if !hasBinary {
-		binary = ""
-	}
+	binary := runtimeBinary(dir, name)
+	hasBinary := binary != ""
 	files := parseEntries(data["files"], rel, false)
 	for _, ph := range collectPlaceholders(settings) {
 		if ph == "BINARY" && !hasBinary {
-			die("%s: settings use $BINARY but %s is missing", rel, relIn(root, filepath.Join(dir, "bin", name)))
+			die("%s: settings use $BINARY but neither %s nor %s exists", rel,
+				relIn(root, filepath.Join(dir, "bin", runtimeBinaryName(name, runtime.GOOS, runtime.GOARCH))),
+				relIn(root, filepath.Join(dir, "bin", name)))
 		}
 		if ph == "SERVER_DIR" && len(files) == 0 {
 			die("%s: settings use $SERVER_DIR but no files are shipped", rel)

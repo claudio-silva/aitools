@@ -9,7 +9,8 @@ fail() { echo "aitools install: $*" >&2; exit 1; }
 
 case "$(uname -s)" in
   Darwin) os=darwin ;;
-  *) fail "$(uname -s) is not supported yet (macOS only)" ;;
+  Linux) os=linux ;;
+  *) fail "$(uname -s) is not supported yet (macOS and Linux only)" ;;
 esac
 case "$(uname -m)" in
   arm64 | aarch64) arch=arm64 ;;
@@ -29,10 +30,20 @@ trap 'rm -rf "$tmp"' EXIT
 curl -fsSL "$base/$asset" -o "$tmp/aitools" || fail "could not download $base/$asset"
 curl -fsSL "$base/checksums.txt" -o "$tmp/checksums.txt" || fail "could not download $base/checksums.txt"
 expected="$(awk -v a="$asset" '$2 == a { print $1 }' "$tmp/checksums.txt")"
-actual="$(shasum -a 256 "$tmp/aitools" | awk '{ print $1 }')"
+if command -v sha256sum >/dev/null 2>&1; then
+  actual="$(sha256sum "$tmp/aitools" | awk '{ print $1 }')"
+elif command -v shasum >/dev/null 2>&1; then
+  actual="$(shasum -a 256 "$tmp/aitools" | awk '{ print $1 }')"
+else
+  fail "neither sha256sum nor shasum is available to verify the download"
+fi
 [ -n "$expected" ] && [ "$expected" = "$actual" ] || fail "checksum mismatch for $asset"
 
 chmod +x "$tmp/aitools"
+# A non-interactive shell (e.g. over ssh) often lacks the user bin
+# directories on PATH; setup needs one of them there to install into.
+PATH="$HOME/.local/bin:$HOME/bin:$PATH"
+export PATH
 # stdin is this script when piped from curl; keep setup from reading it.
 "$tmp/aitools" setup </dev/null
 "$tmp/aitools" version

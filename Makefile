@@ -1,7 +1,8 @@
 GO ?= go
 VERSION := $(shell cat VERSION)
 LDFLAGS := -s -w -X main.version=$(VERSION)
-PLATFORMS := darwin-arm64 darwin-amd64
+PLATFORMS := darwin-arm64 darwin-amd64 linux-amd64 linux-arm64
+SHA256 := $(shell command -v sha256sum >/dev/null 2>&1 && echo sha256sum || echo "shasum -a 256")
 
 build:
 	$(GO) build -ldflags "$(LDFLAGS)" -o aitools .
@@ -15,10 +16,10 @@ fmt:
 
 # Release binaries and their checksums, as uploaded by `make release`.
 dist: $(PLATFORMS:%=dist/aitools-%)
-	cd dist && shasum -a 256 aitools-* > checksums.txt
+	cd dist && $(SHA256) aitools-* > checksums.txt
 
 dist/aitools-%:
-	GOOS=$(word 1,$(subst -, ,$*)) GOARCH=$(word 2,$(subst -, ,$*)) \
+	CGO_ENABLED=0 GOOS=$(word 1,$(subst -, ,$*)) GOARCH=$(word 2,$(subst -, ,$*)) \
 		$(GO) build -ldflags "$(LDFLAGS)" -o $@ .
 
 # Tag v$(VERSION) on the pushed HEAD and publish the GitHub release that

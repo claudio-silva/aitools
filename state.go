@@ -64,7 +64,7 @@ func saveState(data *stateData) {
 	if err != nil {
 		die("cannot encode install record: %v", err)
 	}
-	atomicWrite(stateFile(), string(raw)+"\n")
+	writeKept(stateFile(), string(raw)+"\n")
 }
 
 func (e *installEntry) kind() string {
@@ -180,7 +180,8 @@ func saveConfig(cfg toolConfig) {
 	atomicWrite(configFile(), string(raw)+"\n")
 }
 
-// loadJSONObject decodes a JSON object file; missing file → empty object.
+// loadJSONObject decodes a JSON object file; a missing or empty file is an
+// empty object. Comments and trailing commas are accepted (see jsonc.go).
 func loadJSONObject(path string) map[string]any {
 	if !exists(path) {
 		return map[string]any{}
@@ -189,8 +190,12 @@ func loadJSONObject(path string) map[string]any {
 	if err != nil {
 		die("cannot read %s: %v", display(path), err)
 	}
+	if strings.TrimSpace(string(raw)) == "" {
+		return map[string]any{}
+	}
+	clean, _ := stripJSONC(string(raw))
 	var data map[string]any
-	if err := json.Unmarshal(raw, &data); err != nil {
+	if err := json.Unmarshal([]byte(clean), &data); err != nil {
 		die("%s: %v", display(path), err)
 	}
 	if data == nil {
@@ -200,11 +205,12 @@ func loadJSONObject(path string) map[string]any {
 }
 
 func writeJSONObject(path string, data map[string]any) {
+	guardJSONComments(path)
 	raw, err := marshalJSON(data)
 	if err != nil {
 		die("cannot encode %s: %v", display(path), err)
 	}
-	atomicWrite(path, raw+"\n")
+	writeKept(path, raw+"\n")
 }
 
 // marshalJSON renders an object the way Python's json.dumps(indent=2) does:

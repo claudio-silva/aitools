@@ -70,6 +70,8 @@ Commands:
   cache clear [<repo>]   Drop cached snapshots (all, or one repo).
   setup                  Installs or removes this command globally, for easy
                          access.
+  self-update [version]  Replace the installed aitools with the latest release,
+                         or with the given version.
   version                (or --version, -v) Show the aitools version.
   help                   (or --help) Show this help.
 
@@ -106,7 +108,9 @@ Options:
                          config entries of installs that are not outdated.
   -f, --force            install: replace a tool at the destination that was
                          not installed by this command. uninstall: also remove
-                         copies that have no install record.
+                         copies that have no install record. install, update,
+                         uninstall: rewrite JSON configs that contain comments
+                         (the comments are lost).
   -h, --help             Show this help.
 
 setup options:
@@ -137,7 +141,10 @@ Notes:
   Version numbers have the vYYMMDDHHmm format, which is derived from the tool
   files' modification time (whichever file is newer).
   $CODEX_HOME defaults to ~/.codex
-  MCP installation supports scripting languages or macOS binaries.
+  MCP servers can ship scripts or native binaries; a repository can ship one
+  binary per OS and CPU as bin/<name>-<os>-<arch>.
+  Removed and rewritten files of the last run are kept in
+  ~/.local/state/ai-tools/trash.
 
 Examples:
   aitools use @gh/claudio-silva/ai-toolbox
@@ -308,6 +315,7 @@ var commandNames = map[string]bool{
 	"use": true, "install": true, "update": true, "uninstall": true,
 	"list": true, "installed": true, "about": true, "info": true, "show": true,
 	"pull": true, "cache": true, "setup": true, "help": true, "version": true,
+	"self-update": true,
 }
 
 func validate(args *cliArgs) {
@@ -328,6 +336,12 @@ func validate(args *cliArgs) {
 	case "setup":
 		if args.repo != "" || len(args.names) > 0 {
 			die("setup does not take tool names")
+		}
+		return
+	case "self-update":
+		if args.scopeGlobal || args.local || args.directory != "" || len(args.platforms) > 0 ||
+			args.all || args.force || args.raw || args.keys || args.remove || args.showVersion {
+			die("self-update takes only an optional version and --dry-run")
 		}
 		return
 	}
@@ -367,8 +381,8 @@ func validate(args *cliArgs) {
 	if args.raw && cmd != "install" && cmd != "update" {
 		die("--raw applies to install and update")
 	}
-	if args.force && cmd != "install" && cmd != "uninstall" {
-		die("--force applies to install and uninstall")
+	if args.force && cmd != "install" && cmd != "uninstall" && cmd != "update" {
+		die("--force applies to install, update, and uninstall")
 	}
 	if args.keys && cmd != "update" {
 		die("--keys applies to update")
@@ -939,7 +953,7 @@ func offerRepoRemoval(exe string) {
 	fmt.Printf("\nThe installed binary is self-contained. Remove the checkout at %s? [y/N] ", display(root))
 	answer := readLine(bufio.NewReader(os.Stdin))
 	if strings.EqualFold(strings.TrimSpace(answer), "y") {
-		trashPath(root)
+		osTrash(root)
 		fmt.Printf("removed %s\n", display(root))
 	}
 }
@@ -988,7 +1002,11 @@ func run(argv []string) (code int) {
 		fmt.Printf("aitools %s\n", versionString())
 		return 0
 	}
+	trashArgs = argv
+	// also after an error: the trash then holds what the failed run changed
+	defer trashNotice()
 	args := parseArgs(argv)
+	rewriteCommented = args.force
 	if args.command == "" {
 		fmt.Println("usage: aitools <command> [options] [tool...]")
 		return 1
@@ -1010,6 +1028,9 @@ func run(argv []string) (code int) {
 		return 0
 	case "cache":
 		cmdCache(args)
+		return 0
+	case "self-update":
+		cmdSelfUpdate(args)
 		return 0
 	case "setup":
 		cmdSetup(args.remove)
