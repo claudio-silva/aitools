@@ -36,6 +36,17 @@ type bundleManifest struct {
 	Kinds     []string     `json:"kinds"`
 	Platforms []string     `json:"platforms,omitempty"` // empty: every platform
 	Items     []bundleItem `json:"items"`
+	// Withheld lists items the source has but could not send (e.g. no MCP
+	// binary for the target's system): the target notes them and does not
+	// prune its own copies.
+	Withheld []withheldItem `json:"withheld,omitempty"`
+}
+
+type withheldItem struct {
+	Kind     string `json:"kind"`
+	Name     string `json:"name"`
+	Platform string `json:"platform"`
+	Reason   string `json:"reason"`
 }
 
 type bundleItem struct {

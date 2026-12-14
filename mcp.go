@@ -18,7 +18,8 @@ type McpServer struct {
 	Platforms    []string
 	Settings     map[string]any
 	Message      string
-	Binary       string // source binary path, "" when the server ships none
+	Binary       string            // source binary path, "" when the server ships none
+	Binaries     map[string]string // "os/arch" → bin/<name>-<os>-<arch> in the source
 	Files        []manifestEntry
 	ManifestFile string // aitools.json describing the server
 	Root         string // source repo root (local dir or cache snapshot)
@@ -512,6 +513,7 @@ func copyBinary(server *McpServer, dest string, dryRun bool, verb string) {
 	if mtime, ok := fileMtime(server.Binary); ok {
 		os.Chtimes(dest, mtime, mtime)
 	}
+	stashBinaries(server)
 }
 
 func copiedToHomeBin(path string) bool {
@@ -1051,6 +1053,7 @@ func mcpCmdUninstall(args *cliArgs, cat *catalog, names []string, data *stateDat
 				fmt.Printf("  remove %s\n", display(s.binary))
 				if !args.dryRun {
 					trashPath(s.binary)
+					dropStash(s.name)
 				}
 			}
 		}

@@ -450,6 +450,7 @@ func parseMcpManifest(data map[string]any, rel, name, dir, manifestFile, root, s
 		Settings:     settings,
 		Message:      message,
 		Binary:       binary,
+		Binaries:     runtimeBinaries(dir, name),
 		Files:        files,
 		ManifestFile: manifestFile,
 		Root:         root,

@@ -91,7 +91,22 @@ Unknown keys are rejected.
 
 ### Binaries for several platforms
 
-A binary server can ship one binary per operating system and CPU, named `bin/<name>-<os>-<arch>` with Go's names for both (`darwin`, `linux`; `arm64`, `amd64`), for example `bin/imagen-linux-amd64`. On install, `aitools` picks the file for the running system and falls back to `bin/<name>`. The convention needs no manifest key, so aitools versions older than 0.3.0 still read the repository; they only use `bin/<name>`, so keep shipping it while users run those versions.
+A binary server can ship one binary per operating system and CPU in its `bin/` directory, named `<name>-<os>-<arch>` with Go's names for both (`darwin`, `linux`; `arm64`, `amd64`):
+
+```text
+mcp/imagen/
+  aitools.json
+  bin/
+    imagen                 Apple silicon build, for aitools versions before 0.3.0
+    imagen-darwin-arm64
+    imagen-darwin-amd64
+    imagen-linux-amd64
+    imagen-linux-arm64
+```
+
+- **Install:** `aitools` copies the file for the running system to the user's bin directory, falling back to `bin/<name>` when there is none. It also keeps every `<name>-<os>-<arch>` file of the installed version in `~/.local/share/ai-tools/binaries/<name>/`.
+- **Sync:** a machine with another operating system or CPU receives the matching file from that copy, so it gets the same version as the source's install. When no file matches, sync leaves the server out with a note.
+- **Compatibility:** the convention needs no manifest key, so aitools versions older than 0.3.0 still read the repository. They only use `bin/<name>`, so keep shipping it while users run those versions. `bin/<name>` is never sent to another system, because its target system is unknown.
 
 ## The root aitools.json
 

@@ -324,6 +324,14 @@ func normalizedJSON(v any) any {
 
 func (pl *planner) planMcps(m *bundleManifest, scope []string, data *stateData) {
 	synced := map[entryKey]bool{}
+	for _, w := range m.Withheld {
+		if w.Kind != "mcp" || !contains(scope, w.Platform) {
+			continue
+		}
+		// keep the target's copy, if any: the source still has it
+		synced[makeTarget(w.Platform, "global", "", w.Name).key(w.Name)] = true
+		pl.plan.Skipped = append(pl.plan.Skipped, fmt.Sprintf("MCP server %s (%s): %s", w.Name, w.Platform, w.Reason))
+	}
 	for _, item := range m.Items {
 		if item.Kind != "mcp" || !contains(scope, item.Platform) {
 			continue
@@ -353,6 +361,7 @@ func (pl *planner) planMcps(m *bundleManifest, scope []string, data *stateData) 
 			}
 			if e.BinaryPath != "" && copiedToHomeBin(e.BinaryPath) && present(e.BinaryPath) && !binaryStillNeeded(data, e.BinaryPath, skip) {
 				trashPath(e.BinaryPath)
+				dropStash(e.Name)
 			}
 			if e.ServerDir != "" && isInside(resolve(e.ServerDir), resolve(filepath.Join(dataRoot(), "ai-tools", "mcp"))) &&
 				present(e.ServerDir) && !serverDirStillNeeded(data, e.ServerDir, skip) {

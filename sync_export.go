@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -58,6 +59,11 @@ func buildExport(sel syncSelection) *bundleManifest {
 		case "mcp":
 			item, err = exportMcp(e, sel.Target)
 		}
+		var w *withheld
+		if errors.As(err, &w) {
+			m.Withheld = append(m.Withheld, withheldItem{Kind: e.kind(), Name: e.toolName(), Platform: e.Platform, Reason: w.reason})
+			continue
+		}
 		if err != nil {
 			problems = append(problems, err.Error())
 			continue
@@ -87,6 +93,11 @@ func buildExport(sel syncSelection) *bundleManifest {
 	})
 	return m
 }
+
+// withheld marks an item the source cannot send, which is not an error.
+type withheld struct{ reason string }
+
+func (w *withheld) Error() string { return w.reason }
 
 // portableSource makes a recorded source meaningful on another host: a local
 // checkout becomes its origin URL, or "" when it has none (the target then
@@ -251,11 +262,16 @@ func exportMcp(e installEntry, target runtimeInfo) (bundleItem, error) {
 		if !isFile(e.BinaryPath) {
 			return item, fmt.Errorf("%s: binary %s is missing", where, display(e.BinaryPath))
 		}
+		src := e.BinaryPath
 		if target.OS != runtime.GOOS || target.Arch != runtime.GOARCH {
-			return item, fmt.Errorf("%s ships a %s/%s binary and the target is %s/%s; run `aitools install %s --platform %s` on the target instead, or leave it out with --platform or --sync-skills/--sync-rules",
-				where, runtime.GOOS, runtime.GOARCH, target.OS, target.Arch, e.Name, e.Platform)
+			// the installed binary is for this system; use the stashed
+			// variant for the target's, taken from the same install
+			src = stashedBinary(e.Name, target.OS, target.Arch)
+			if src == "" {
+				return item, &withheld{fmt.Sprintf("no binary for %s/%s", target.OS, target.Arch)}
+			}
 		}
-		item.Files = append(item.Files, bundleFile{Root: rootBinary, src: e.BinaryPath})
+		item.Files = append(item.Files, bundleFile{Root: rootBinary, src: src})
 	}
 	if e.ServerDir != "" {
 		if !isDir(e.ServerDir) {

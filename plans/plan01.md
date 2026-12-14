@@ -14,7 +14,9 @@ Decisions made during implementation, which supersede the sections below where t
 - **No separate `plan` peer command.** `sync-peer apply --plan-only` returns the plan as JSON; `sync-peer apply --expect=<digest>` applies it (section 5).
 - **Portable sources.** An install record whose source is a local checkout on the source host is exported as the checkout's `origin` URL, or with no source when it has none. A record whose source differs on the target is refreshed without touching files.
 - **Identical foreign rules files are adopted.** A rules file on the target with exactly the source's content is recorded in `rules.json` without `--force`, since no file changes.
-- **Bundle version field.** The manifest's format field is `bundle` (section 7 example used `protocol`).
+- **MCP binaries across systems (replaces section 13's "same runtime only").** Install keeps every `bin/<name>-<os>-<arch>` of the installed version in `~/.local/share/ai-tools/binaries/<name>/`. Sync sends the target's variant from there, so it matches the installed version without fetching the repository. Without a matching variant, the server is withheld: the manifest lists it under `withheld`, the target notes it, and `--overwrite` does not prune the target's copy.
+- **Rules are a third kind of tool**, managed through sync only; installing rules from repositories is not designed yet.
+- - **Bundle version field.** The manifest's format field is `bundle` (section 7 example used `protocol`).
 
 ## 1. Objective
 

@@ -492,9 +492,52 @@ func TestSyncMcpSettingsAndPayload(t *testing.T) {
 	if readFile(filepath.Join(dst.home, ".local", "bin", "srv")) != "binary" {
 		t.Error("binary not copied")
 	}
-	// a different target runtime stops the export of a server with a binary
+	// another target system: the stashed variant is sent when there is one
 	src.use()
-	mustDie(t, func() {
-		buildExport(syncSelection{Kinds: []string{"mcp"}, Target: runtimeInfo{OS: "plan9", Arch: "mips", Agents: dst.agents}})
-	})
+	other := runtimeInfo{OS: "plan9", Arch: "mips", Agents: dst.agents}
+	m := buildExport(syncSelection{Kinds: []string{"mcp"}, Target: other})
+	if len(m.Items) != 0 || len(m.Withheld) != 1 || m.Withheld[0].Reason != "no binary for plan9/mips" {
+		t.Fatalf("without a stash: items %d, withheld %+v", len(m.Items), m.Withheld)
+	}
+	writeFile(t, filepath.Join(binaryStashDir("srv"), "srv-plan9-mips"), "plan9 binary")
+	m = buildExport(syncSelection{Kinds: []string{"mcp"}, Target: other})
+	if len(m.Items) != 1 || readFile(m.Items[0].Files[0].src) != "plan9 binary" {
+		t.Fatalf("with a stash: %+v", m.Items)
+	}
+	// a withheld server is noted, and overwrite keeps the target's copy
+	os.RemoveAll(binaryStashDir("srv"))
+	src.use()
+	var buf bytes.Buffer
+	withheldOnly := buildExport(syncSelection{Kinds: []string{"mcp"}, Target: other})
+	withheldOnly.Target = runtimeInfo{OS: runtime.GOOS, Arch: runtime.GOARCH}
+	writeBundle(&buf, withheldOnly)
+	plan = apply(dst, buf.Bytes(), modeOverwrite, false)
+	if len(plan.Removals) != 0 || tomlCommand(readFile(dcfg), "srv") == "" {
+		t.Errorf("withheld server pruned: %+v", plan)
+	}
+	if !strings.Contains(strings.Join(plan.Skipped, ";"), "MCP server srv (codex): no binary for plan9/mips") {
+		t.Errorf("skipped = %v", plan.Skipped)
+	}
+}
+
+func TestStashBinaries(t *testing.T) {
+	isolate(t)
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "srv", manifestName), `{"settings": {"command": "$BINARY"}}`)
+	writeFile(t, filepath.Join(root, "srv", "bin", "srv"), "legacy")
+	writeFile(t, filepath.Join(root, "srv", "bin", "srv-linux-amd64"), "linux")
+	writeFile(t, filepath.Join(root, "srv", "bin", "srv-darwin-arm64"), "mac")
+	writeFile(t, filepath.Join(root, "srv", "bin", "srv-notes.txt"), "not a binary")
+	_, mcps := discover(root, root)
+	if len(mcps[0].Binaries) != 2 {
+		t.Fatalf("binaries = %v", mcps[0].Binaries)
+	}
+	stashBinaries(mcps[0])
+	if readFile(stashedBinary("srv", "linux", "amd64")) != "linux" || stashedBinary("srv", "linux", "arm64") != "" {
+		t.Error("stash lookup wrong")
+	}
+	dropStash("srv")
+	if stashedBinary("srv", "linux", "amd64") != "" {
+		t.Error("stash not dropped")
+	}
 }
