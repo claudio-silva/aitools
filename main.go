@@ -72,6 +72,9 @@ Commands:
                          access.
   self-update [version]  Replace the installed aitools with the latest release,
                          or with the given version.
+  sync <host>            Copy managed skills, MCP servers, and rules files to
+                         or from another host over ssh. Needs a direction
+                         and a mode (see "sync options").
   version                (or --version, -v) Show the aitools version.
   help                   (or --help) Show this help.
 
@@ -114,6 +117,28 @@ Options:
                          uninstall: rewrite JSON configs that contain comments
                          (the comments are lost).
   -h, --help             Show this help.
+
+sync options:
+  <host>                 [user@]host[:port], or [user@][ipv6]:port. Other ssh
+                         settings come from ~/.ssh/config.
+  --outbound             Copy from this host to <host>.
+  --inbound              Copy from <host> to this host.
+  --overwrite            Mirror: install, replace, and remove managed items
+                         so the target matches the source (asks before
+                         removing anything).
+  --merge                Install and replace; never remove.
+  --update               Only replace items the target already manages.
+  --sync-skills, --sync-mcp, --sync-rules
+                         Limit the kinds synced. Default: all three.
+  -p, --platform NAME    Limit the platforms. Only platforms whose agent is
+                         installed on both hosts are synced.
+  --bootstrap            Install aitools on <host> when it is missing.
+  --auto-update          Update aitools on <host> when it is older than this
+                         one (major or minor version).
+  -n, --dry-run          Show the plan without changing anything.
+  -f, --force            Replace items aitools did not install.
+  --yes                  Accept the removals --overwrite implies, without a
+                         prompt.
 
 setup options:
   --remove               Remove ~/bin/aitools or ~/.local/bin/aitools when it
@@ -170,6 +195,9 @@ Examples:
   aitools cache clear
   aitools setup
   aitools setup --remove
+  aitools self-update
+  aitools sync dev@devbox.example.com --outbound --merge --dry-run
+  aitools sync devbox --inbound --overwrite --sync-skills -p codex
 
 The repository format (discovery and aitools.json) is specified at ABOUT_URL
 `
@@ -189,6 +217,12 @@ type cliArgs struct {
 	remove      bool
 	force       bool
 	keys        bool
+	// sync
+	outbound, inbound            bool
+	overwrite, merge, updateMode bool
+	bootstrap, autoUpdate        bool
+	syncSkills, syncMcp          bool
+	syncRules, yes               bool
 }
 
 func (a *cliArgs) with(names []string, all bool) *cliArgs {
@@ -208,7 +242,19 @@ var boolLong = map[string]func(*cliArgs){
 	"--remove":  func(a *cliArgs) { a.remove = true },
 	"--force":   func(a *cliArgs) { a.force = true },
 	"--keys":    func(a *cliArgs) { a.keys = true },
-	"--help":    func(a *cliArgs) {},
+	// sync (direction and mode flags deliberately have no short forms)
+	"--outbound":    func(a *cliArgs) { a.outbound = true },
+	"--inbound":     func(a *cliArgs) { a.inbound = true },
+	"--overwrite":   func(a *cliArgs) { a.overwrite = true },
+	"--merge":       func(a *cliArgs) { a.merge = true },
+	"--update":      func(a *cliArgs) { a.updateMode = true },
+	"--bootstrap":   func(a *cliArgs) { a.bootstrap = true },
+	"--auto-update": func(a *cliArgs) { a.autoUpdate = true },
+	"--sync-skills": func(a *cliArgs) { a.syncSkills = true },
+	"--sync-mcp":    func(a *cliArgs) { a.syncMcp = true },
+	"--sync-rules":  func(a *cliArgs) { a.syncRules = true },
+	"--yes":         func(a *cliArgs) { a.yes = true },
+	"--help":        func(a *cliArgs) {},
 }
 var valueLong = map[string]func(*cliArgs, string){
 	"--directory": func(a *cliArgs, v string) { a.directory = v },
@@ -296,8 +342,9 @@ func parseArgs(argv []string) *cliArgs {
 	for ; i < len(argv); i++ {
 		positional = append(positional, argv[i])
 	}
-	// split repo from tool names
-	if len(positional) > 0 && looksLikeSource(positional[0], bareDirOK) {
+	// split repo from tool names; sync's positional is a host, never a repo
+	// (git@host:2222 would otherwise look like a repository)
+	if args.command != "sync" && len(positional) > 0 && looksLikeSource(positional[0], bareDirOK) {
 		args.repo = positional[0]
 		positional = positional[1:]
 	}
@@ -321,11 +368,17 @@ var commandNames = map[string]bool{
 	"use": true, "install": true, "update": true, "uninstall": true,
 	"list": true, "installed": true, "about": true, "info": true, "show": true,
 	"pull": true, "cache": true, "setup": true, "help": true, "version": true,
-	"self-update": true,
+	"self-update": true, "sync": true,
 }
 
 func validate(args *cliArgs) {
 	cmd := args.command
+	if cmd == "sync" {
+		return // validateSync checks sync's options
+	}
+	if args.syncFlagsUsed() {
+		die("--outbound, --inbound, --overwrite, --merge, --update, --bootstrap, --auto-update, --sync-*, and --yes apply to sync")
+	}
 	switch cmd {
 	case "use":
 		// a single positional is always the repo for use
@@ -1009,6 +1062,10 @@ func run(argv []string) (code int) {
 		return 0
 	}
 	trashArgs = argv
+	if len(argv) > 0 && argv[0] == "sync-peer" {
+		cmdSyncPeer(argv[1:])
+		return 0
+	}
 	// also after an error: the trash then holds what the failed run changed
 	defer trashNotice()
 	args := parseArgs(argv)
@@ -1034,6 +1091,9 @@ func run(argv []string) (code int) {
 		return 0
 	case "cache":
 		cmdCache(args)
+		return 0
+	case "sync":
+		cmdSync(args)
 		return 0
 	case "self-update":
 		cmdSelfUpdate(args)
