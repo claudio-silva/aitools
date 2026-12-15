@@ -13,17 +13,21 @@ import (
 var placeholderRe = regexp.MustCompile(`\$([A-Za-z_][A-Za-z0-9_]*)`)
 
 type McpServer struct {
-	Name         string
-	Path         string
-	Platforms    []string
-	Settings     map[string]any
-	Message      string
-	Binary       string            // source binary path, "" when the server ships none
-	Binaries     map[string]string // "os/arch" → bin/<name>-<os>-<arch> in the source
-	Files        []manifestEntry
-	ManifestFile string // aitools.json describing the server
-	Root         string // source repo root (local dir or cache snapshot)
-	Source       string // normalized source URL/path this server came from
+	Name        string
+	Path        string
+	Platforms   []string
+	Settings    map[string]any
+	Message     string
+	Binary      string            // source binary for this system, "" when none is known
+	Binaries    map[string]string // "os/arch" (arch or both may be *) → source binary
+	Explicit    map[string]string // the manifest's binaries key, nil when absent
+	NeedsBinary bool              // settings use $BINARY
+	// BinaryProblem is why the manifest's binaries give this system nothing.
+	BinaryProblem string
+	Files         []manifestEntry
+	ManifestFile  string // aitools.json describing the server
+	Root          string // source repo root (local dir or cache snapshot)
+	Source        string // normalized source URL/path this server came from
 }
 
 func toSlice(v any, rel, key string) []any {
@@ -874,6 +878,9 @@ func mcpCmdInstall(args *cliArgs, cat *catalog, names []string, data *stateData,
 	}
 	var jobs []job
 	for _, c := range chosen {
+		if !prepareBinary(c.server, args, !args.all) {
+			continue
+		}
 		j := job{server: c.server}
 		if c.server.Binary != "" {
 			j.dest = binaryDest(c.server)
@@ -1156,6 +1163,22 @@ func mcpCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData, 
 		if len(platforms) == 0 {
 			continue
 		}
+		tracked := false
+		for _, scope := range scopes {
+			for _, platform := range platforms {
+				key := makeTarget(platform, scope, project, server.Name).key(server.Name)
+				if findEntry(data.Installs, key, "mcp") != nil || configHasServer(mcpConfigPath(platform, scope, project), server.Name) {
+					tracked = true
+				}
+			}
+		}
+		if !tracked {
+			continue
+		}
+		if !prepareBinary(server, args, len(names) > 0) {
+			installedNames[server.Name] = true
+			continue
+		}
 		dest := ""
 		if server.Binary != "" {
 			dest = binaryDest(server)
@@ -1183,7 +1206,7 @@ func mcpCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData, 
 					continue
 				}
 				installedNames[server.Name] = true
-				if missing || mcpIsNewer(server, dest, payload, config, entry) {
+				if missing || args.chooseBinary || mcpIsNewer(server, dest, payload, config, entry) {
 					// update never deletes foreign files either: config entries
 					// may be adopted, but an unrecorded binary/payload path aborts
 					guardForeignMcpDests(data, server.Binary, dest, payload, false)
@@ -1369,6 +1392,15 @@ func mcpCmdAbout(args *cliArgs, cat *catalog, name string, data *stateData) {
 	}
 	if server.Binary != "" {
 		fields = append(fields, [2]string{"binary", relIn(server.Root, server.Binary)})
+	} else if server.NeedsBinary {
+		problem := server.BinaryProblem
+		if problem == "" {
+			problem = "none identified for " + currentSystem()
+		}
+		fields = append(fields, [2]string{"binary", problem})
+	}
+	if len(server.Binaries) > 0 {
+		fields = append(fields, [2]string{"systems", strings.Join(sortedKeys(server.Binaries), ", ")})
 	}
 	printAbout(server.Name, "MCP server", fields, mcpInstallStatus(server, data), server.Message)
 }

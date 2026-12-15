@@ -40,6 +40,35 @@ type bundleManifest struct {
 	// binary for the target's system): the target notes them and does not
 	// prune its own copies.
 	Withheld []withheldItem `json:"withheld,omitempty"`
+	// Choices are the user's binary choices for the MCP servers above.
+	Choices []binaryChoice `json:"choices,omitempty"`
+}
+
+type binaryChoice struct {
+	Repo   string `json:"repo"`
+	Name   string `json:"name"`
+	System string `json:"system"`
+	Path   string `json:"path"`
+}
+
+// addChoices records the saved binary choices for an installed MCP server. A
+// source without a URL means nothing on another host, so it has none to send.
+func (m *bundleManifest) addChoices(e installEntry) {
+	repo := portableSource(e.Source)
+	if repo == "" {
+		return
+	}
+	saved := loadConfig().Binaries[choiceKey(e.Source, e.Name)]
+	for _, system := range sortedKeys(saved) {
+		c := binaryChoice{Repo: repo, Name: e.Name, System: system, Path: saved[system]}
+		dup := false
+		for _, have := range m.Choices {
+			dup = dup || have == c
+		}
+		if !dup {
+			m.Choices = append(m.Choices, c)
+		}
+	}
 }
 
 type withheldItem struct {

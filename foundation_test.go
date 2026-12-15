@@ -214,23 +214,6 @@ func TestTomlParseErrorNamesFile(t *testing.T) {
 
 // --- runtime binaries ---------------------------------------------------------------
 
-func TestRuntimeBinaryPreferred(t *testing.T) {
-	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "bin", "srv"), "legacy")
-	if got := runtimeBinary(dir, "srv"); filepath.Base(got) != "srv" {
-		t.Errorf("legacy only: %s", got)
-	}
-	own := runtimeBinaryName("srv", runtime.GOOS, runtime.GOARCH)
-	writeFile(t, filepath.Join(dir, "bin", own), "native")
-	writeFile(t, filepath.Join(dir, "bin", "srv-plan9-mips"), "other")
-	if got := runtimeBinary(dir, "srv"); filepath.Base(got) != own {
-		t.Errorf("got %s, want %s", got, own)
-	}
-	if got := runtimeBinary(t.TempDir(), "srv"); got != "" {
-		t.Errorf("no binary: %s", got)
-	}
-}
-
 func TestDiscoverRuntimeBinaryOnly(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "srv", manifestName), `{"settings": {"command": "$BINARY"}}`)

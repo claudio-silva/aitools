@@ -111,6 +111,11 @@ Options:
                          instead of filling them from the environment.
   --keys                 With update, also re-resolve secrets and rewrite the
                          config entries of installs that are not outdated.
+  --choose-binary        With install or update, choose again which file of the
+                         repository is an MCP server's binary. aitools asks by
+                         itself when it cannot tell, and saves the answer.
+  --no-version-check     Use a repository whose aitools.json was written for a
+                         newer aitools.
   -f, --force            install: replace a tool at the destination that was
                          not installed by this command. uninstall: also remove
                          copies that have no install record. install, update,
@@ -172,8 +177,8 @@ Notes:
   Version numbers have the vYYMMDDHHmm format, which is derived from the tool
   files' modification time (whichever file is newer).
   $CODEX_HOME defaults to ~/.codex, $GROK_HOME to ~/.grok.
-  MCP servers can ship scripts or native binaries; a repository can ship one
-  binary per OS and CPU as bin/<name>-<os>-<arch>.
+  MCP servers can ship scripts or native binaries, one per OS and CPU if
+  needed; see "Binaries" at the address below.
   Removed and rewritten files of the last run are kept in
   ~/.local/state/ai-tools/trash.
 
@@ -217,6 +222,8 @@ type cliArgs struct {
 	remove      bool
 	force       bool
 	keys        bool
+	// MCP binaries and manifest versions
+	chooseBinary, noVersionCheck bool
 	// sync
 	outbound, inbound            bool
 	overwrite, merge, updateMode bool
@@ -233,15 +240,17 @@ func (a *cliArgs) with(names []string, all bool) *cliArgs {
 }
 
 var boolLong = map[string]func(*cliArgs){
-	"--global":  func(a *cliArgs) { a.scopeGlobal = true },
-	"--local":   func(a *cliArgs) { a.local = true },
-	"--all":     func(a *cliArgs) { a.all = true },
-	"--dry-run": func(a *cliArgs) { a.dryRun = true },
-	"--version": func(a *cliArgs) { a.showVersion = true },
-	"--raw":     func(a *cliArgs) { a.raw = true },
-	"--remove":  func(a *cliArgs) { a.remove = true },
-	"--force":   func(a *cliArgs) { a.force = true },
-	"--keys":    func(a *cliArgs) { a.keys = true },
+	"--global":           func(a *cliArgs) { a.scopeGlobal = true },
+	"--local":            func(a *cliArgs) { a.local = true },
+	"--all":              func(a *cliArgs) { a.all = true },
+	"--dry-run":          func(a *cliArgs) { a.dryRun = true },
+	"--version":          func(a *cliArgs) { a.showVersion = true },
+	"--raw":              func(a *cliArgs) { a.raw = true },
+	"--remove":           func(a *cliArgs) { a.remove = true },
+	"--force":            func(a *cliArgs) { a.force = true },
+	"--keys":             func(a *cliArgs) { a.keys = true },
+	"--choose-binary":    func(a *cliArgs) { a.chooseBinary = true },
+	"--no-version-check": func(a *cliArgs) { a.noVersionCheck = true },
 	// sync (direction and mode flags deliberately have no short forms)
 	"--outbound":    func(a *cliArgs) { a.outbound = true },
 	"--inbound":     func(a *cliArgs) { a.inbound = true },
@@ -399,7 +408,8 @@ func validate(args *cliArgs) {
 		return
 	case "self-update":
 		if args.scopeGlobal || args.local || args.directory != "" || len(args.platforms) > 0 ||
-			args.all || args.force || args.raw || args.keys || args.remove || args.showVersion {
+			args.all || args.force || args.raw || args.keys || args.remove || args.showVersion ||
+			args.chooseBinary || args.noVersionCheck {
 			die("self-update takes only an optional version and --dry-run")
 		}
 		return
@@ -442,6 +452,9 @@ func validate(args *cliArgs) {
 	}
 	if args.force && cmd != "install" && cmd != "uninstall" && cmd != "update" {
 		die("--force applies to install, update, and uninstall")
+	}
+	if args.chooseBinary && (cmd != "install" && cmd != "update" || len(args.names) == 0) {
+		die("--choose-binary applies to install and update, with the names of the MCP servers")
 	}
 	if args.keys && cmd != "update" {
 		die("--keys applies to update")
@@ -1070,6 +1083,7 @@ func run(argv []string) (code int) {
 	defer trashNotice()
 	args := parseArgs(argv)
 	rewriteCommented = args.force
+	skipManifestVersion = args.noVersionCheck
 	if args.command == "" {
 		fmt.Println("usage: aitools <command> [options] [tool...]")
 		return 1

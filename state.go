@@ -184,9 +184,12 @@ func recordSkillInstall(data *stateData, plan *Plan) {
 	})
 }
 
-// config.json: persistent user settings (currently just the default source).
+// config.json: persistent user settings.
 type toolConfig struct {
 	Source string `json:"source,omitempty"`
+	// Binaries holds the MCP binaries the user picked when a repository did
+	// not identify them: "<repo>#<server>" → "os/arch" → path in the repo.
+	Binaries map[string]map[string]string `json:"binaries,omitempty"`
 }
 
 func loadConfig() toolConfig {

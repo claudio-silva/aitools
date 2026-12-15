@@ -288,9 +288,7 @@ func TestExpandInstallRequiresSkillMD(t *testing.T) {
 
 func TestSkillManifestRejects(t *testing.T) {
 	for _, bad := range []string{
-		`{"install": ["SKILL.md"]}`,
 		`{"files": ["SKILL.md"]}`,
-		`{"platforms": ["vim"]}`,
 		`{"platforms": []}`,
 		`{"exclude": ["../x"]}`,
 		`{"platforms": ["cursor"], "files": [{"from": "a", "platforms": ["codex"]}]}`,
@@ -388,7 +386,6 @@ func TestDiscoverRejects(t *testing.T) {
 		},
 		"unknown root skill":   {"skills/a/SKILL.md": skillMD("a"), manifestName: `{"skills": {"nope": {}}}`},
 		"duplicate name":       {"skills/a/SKILL.md": skillMD("a"), "skills/g/a/SKILL.md": skillMD("a")},
-		"unknown root key":     {"skills/a/SKILL.md": skillMD("a"), manifestName: `{"tools": {}}`},
 		"mcp without settings": {"srv/" + manifestName: `{"platforms": ["cursor"]}`},
 	}
 	for name, files := range cases {

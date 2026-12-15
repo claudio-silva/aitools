@@ -7,7 +7,6 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 )
 
@@ -232,7 +231,35 @@ func readJSONObject(root, file string) map[string]any {
 	if err := json.Unmarshal(raw, &data); err != nil {
 		die("%s: %v", relIn(root, file), err)
 	}
+	checkManifestVersion(data, relIn(root, file))
 	return data
+}
+
+// skipManifestVersion is set by --no-version-check.
+var skipManifestVersion bool
+
+// checkManifestVersion enforces aitoolsVersion, the aitools version a manifest
+// was written for, and removes the key. A development build has no version to
+// compare and accepts any.
+func checkManifestVersion(data map[string]any, rel string) {
+	v, has := data["aitoolsVersion"]
+	if !has {
+		return
+	}
+	delete(data, "aitoolsVersion")
+	s, _ := v.(string)
+	if strings.Count(s, ".") == 1 {
+		s += ".0"
+	}
+	needs, ok := parseSemver(s)
+	if !ok {
+		warn("%s: aitoolsVersion must be a version like \"0.3.0\"; ignored", rel)
+		return
+	}
+	ours, ok := parseSemver(version)
+	if ok && needs.compare(ours) > 0 && !skipManifestVersion {
+		die("%s needs aitools %s or later and this is %s; run aitools self-update, or pass --no-version-check to try anyway", rel, needs, ours)
+	}
 }
 
 func loadRepoManifest(root string) repoManifest {
@@ -261,11 +288,7 @@ func loadRepoManifest(root string) repoManifest {
 		}
 		return out
 	}
-	for key := range data {
-		if key != "skills" && key != "mcp" && key != "exclude" {
-			die("%s: unknown key %s (expected skills, mcp, exclude)", rel, key)
-		}
-	}
+	checkKeys(data, rel, "skills", "mcp", "exclude")
 	repo.exclude = parseExclude(data["exclude"], rel)
 	repo.skills = table("skills")
 	repo.mcps = table("mcp")
@@ -277,31 +300,20 @@ func loadRepoManifest(root string) repoManifest {
 	return repo
 }
 
+// checkKeys warns about keys this version does not know: the manifest may be
+// written for a newer aitools. A manifest that cannot work without newer
+// features declares it with aitoolsVersion (checkManifestVersion).
 func checkKeys(data map[string]any, rel string, allowed ...string) {
 	for _, key := range sortedKeys(data) {
 		if !contains(allowed, key) {
-			die("%s: unknown key %s (expected %s)", rel, key, strings.Join(allowed, ", "))
+			warn("%s: ignoring unknown key %s (this aitools knows %s)", rel, key, strings.Join(allowed, ", "))
 		}
 	}
 }
 
-// runtimeBinaryName is the per-runtime binary file name, e.g. imagen-linux-amd64.
+// runtimeBinaryName is the canonical per-system file name, e.g. imagen-linux-amd64.
 func runtimeBinaryName(name, goos, goarch string) string {
 	return name + "-" + goos + "-" + goarch
-}
-
-// runtimeBinary picks the MCP server binary for the running OS and CPU:
-// bin/<name>-<os>-<arch> when the repository ships one, else the legacy
-// bin/<name>. "" when neither exists. The convention needs no manifest key,
-// so older aitools versions (which reject unknown keys) still read the repo.
-func runtimeBinary(dir, name string) string {
-	for _, file := range []string{runtimeBinaryName(name, runtime.GOOS, runtime.GOARCH), name} {
-		path := filepath.Join(dir, "bin", file)
-		if isFile(path) {
-			return path
-		}
-	}
-	return ""
 }
 
 // parsePlatforms returns nil when the key is absent: every platform.
@@ -316,12 +328,16 @@ func parsePlatforms(v any, rel string) []string {
 	var out []string
 	for _, item := range items {
 		name, ok := item.(string)
-		if !ok || !contains(platformOrder, name) {
-			die("%s: unknown platform %v (expected %s)", rel, item, strings.Join(platformOrder, ", "))
+		if !ok {
+			die("%s: platforms must be a non-empty list of names", rel)
+		}
+		if !contains(platformOrder, name) {
+			warn("%s: ignoring unknown platform %s (this aitools knows %s)", rel, name, strings.Join(platformOrder, ", "))
+			continue
 		}
 		out = append(out, name)
 	}
-	var ordered []string
+	ordered := []string{} // not nil, which would mean every platform
 	for _, p := range platformOrder {
 		if contains(out, p) {
 			ordered = append(ordered, p)
@@ -410,7 +426,7 @@ func parseExclude(v any, rel string) []string {
 }
 
 func parseMcpManifest(data map[string]any, rel, name, dir, manifestFile, root, srcURL string) *McpServer {
-	checkKeys(data, rel, "platforms", "settings", "files", "message")
+	checkKeys(data, rel, "platforms", "settings", "files", "message", "binaries")
 	if !skillNameRe.MatchString(name) {
 		die("%s: MCP name %q must be lowercase letters, digits, and hyphens", rel, name)
 	}
@@ -430,30 +446,25 @@ func parseMcpManifest(data map[string]any, rel, name, dir, manifestFile, root, s
 		}
 		message = strings.TrimSpace(s)
 	}
-	binary := runtimeBinary(dir, name)
-	hasBinary := binary != ""
 	files := parseEntries(data["files"], rel, false)
 	for _, ph := range collectPlaceholders(settings) {
-		if ph == "BINARY" && !hasBinary {
-			die("%s: settings use $BINARY but neither %s nor %s exists", rel,
-				relIn(root, filepath.Join(dir, "bin", runtimeBinaryName(name, runtime.GOOS, runtime.GOARCH))),
-				relIn(root, filepath.Join(dir, "bin", name)))
-		}
 		if ph == "SERVER_DIR" && len(files) == 0 {
 			die("%s: settings use $SERVER_DIR but no files are shipped", rel)
 		}
 	}
-	return &McpServer{
+	server := &McpServer{
 		Name:         name,
 		Path:         dir,
 		Platforms:    platforms,
 		Settings:     settings,
 		Message:      message,
-		Binary:       binary,
-		Binaries:     runtimeBinaries(dir, name),
+		NeedsBinary:  contains(collectPlaceholders(settings), "BINARY"),
+		Explicit:     parseBinaries(data["binaries"], rel, root, dir),
 		Files:        files,
 		ManifestFile: manifestFile,
 		Root:         root,
 		Source:       srcURL,
 	}
+	resolveBinary(server)
+	return server
 }

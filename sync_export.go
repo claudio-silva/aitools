@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -59,6 +58,9 @@ func buildExport(sel syncSelection) *bundleManifest {
 		case "mcp":
 			item, err = exportMcp(e, sel.Target)
 		}
+		if e.kind() == "mcp" {
+			m.addChoices(e)
+		}
 		var w *withheld
 		if errors.As(err, &w) {
 			m.Withheld = append(m.Withheld, withheldItem{Kind: e.kind(), Name: e.toolName(), Platform: e.Platform, Reason: w.reason})
@@ -98,29 +100,6 @@ func buildExport(sel syncSelection) *bundleManifest {
 type withheld struct{ reason string }
 
 func (w *withheld) Error() string { return w.reason }
-
-// portableSource makes a recorded source meaningful on another host: a local
-// checkout becomes its origin URL, or "" when it has none (the target then
-// gets updates through sync only).
-func portableSource(source string) (out string) {
-	if source == "" || !strings.HasPrefix(source, "/") {
-		return source
-	}
-	defer func() {
-		if recover() != nil {
-			out = ""
-		}
-	}()
-	raw, err := exec.Command("git", "-C", source, "remote", "get-url", "origin").Output()
-	if err != nil {
-		return ""
-	}
-	src := parseSource(strings.TrimSpace(string(raw)))
-	if src.Kind != "remote" {
-		return ""
-	}
-	return src.URL
-}
 
 // regularFilesUnder lists the regular files below dir, as slash paths
 // relative to it. A symlink anywhere in a payload is an error: following it

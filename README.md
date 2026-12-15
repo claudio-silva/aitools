@@ -2,7 +2,9 @@
 
 The tool manager for AI coding agents.
 
-`aitools` manages the tools of AI coding agents (**skills**, **MCP servers**, and **rules**) for Cursor, Codex, Claude Code, Devin, Antigravity, and Grok. It installs, updates, and uninstalls skills and MCP servers from any repository that holds them, in any layout, and copies your managed tools, rules included, to another machine over SSH.
+`aitools` manages the tools of AI coding agents (**skills**, **MCP servers**, and **rules**): it installs, updates, and uninstalls skills and MCP servers from any repository that holds them, in any layout, and can install and update your managed tools, rules included, on a remote machine over SSH.
+
+It currently supports Cursor, Codex, Claude Code, Devin, Antigravity, and Grok.
 
 Think npm for agent tools: every repository is a registry, with no central index, no accounts, and no permission needed. Publish a repository, and anyone can install your tools with one command.
 
@@ -21,6 +23,7 @@ Think npm for agent tools: every repository is a registry, with no central index
 - [Supported agents](#supported-agents)
 - [Reference](#reference)
   - [Install locations](#install-locations)
+  - [MCP server binaries](#mcp-server-binaries)
   - [Ownership and safety](#ownership-and-safety)
   - [Sync in detail](#sync-in-detail)
   - [State and trash](#state-and-trash)
@@ -42,7 +45,7 @@ Think npm for agent tools: every repository is a registry, with no central index
 A tool is something that extends what an agent can do or how it behaves. `aitools` manages three kinds; hooks, plugins, and other agent artifacts are planned.
 
 - **Skills**: any directory with a `SKILL.md`. The whole directory is installed for every platform by default. An optional `aitools.json` limits the platforms, leaves files out, or places files anywhere the platform's configuration allows, such as Codex agent TOML files in `$CODEX_HOME/agents`.
-- **MCP servers**: any directory with an `aitools.json` that holds `settings`, or an entry in the repository's root `aitools.json`. A server can ship a native binary (copied to `~/bin` or `~/.local/bin`; a repository can ship one per operating system and CPU), ship scripts (copied to a managed directory exposed as `$SERVER_DIR`), or only launch an external command such as `npx` or `uvx`. The `settings` block is written into each platform's MCP configuration.
+- **MCP servers**: any directory with an `aitools.json` that holds `settings`, or an entry in the repository's root `aitools.json`. A server can ship a native binary (copied to `~/bin` or `~/.local/bin`; a repository can ship one per operating system and CPU, and `aitools` finds the right one or asks you), ship scripts (copied to a managed directory exposed as `$SERVER_DIR`), or only launch an external command such as `npx` or `uvx`. The `settings` block is written into each platform's MCP configuration.
 - **Rules**: the instruction files agents load in every session, such as `AGENTS.md`, `CLAUDE.md`, and the agents' rules folders. Rules are written by you rather than installed from a repository, so `aitools` manages them through [sync](#syncing-between-hosts) only.
 
 Skills and MCP servers are installed *globally* (for your user, in the agent's home directory) or *locally* (in a project directory). Tool authors: discovery, `aitools.json`, variables, and safety rules are specified in [ABOUT.md](ABOUT.md). A working example is [claudio-silva/ai-toolbox](https://github.com/claudio-silva/ai-toolbox).
@@ -147,6 +150,8 @@ Remote sources must currently be public repositories. A remote repository is dow
 | `-n`, `--dry-run` | Show the changes without making them |
 | `-f`, `--force` | Replace or remove tools that `aitools` did not install, and rewrite JSON configs that contain comments (the comments are lost) |
 | `--raw` | With `install` or `update`, write MCP `$NAME` placeholders instead of filling them in |
+| `--choose-binary` | With `install` or `update`, choose again which repository file is an MCP server's binary; see [MCP server binaries](#mcp-server-binaries) |
+| `--no-version-check` | Use a repository whose manifest requires a newer `aitools` |
 | `--keys` | With `update`, also re-resolve secrets in config entries that are not outdated |
 | `--version` | With `installed`, append each tool's version |
 
@@ -233,6 +238,12 @@ Codex and Antigravity share a project's `.agents/skills`. A skill installed ther
 
 Antigravity accepts comments and trailing commas in its JSON configuration and may leave an empty file. `aitools` reads such files, but rewriting a file with comments would drop them, so it only does that with `--force`. Edits to agent configurations preserve the file's permissions and the configuration outside the edited entry.
 
+### MCP server binaries
+
+When a server runs a native binary, `aitools` installs the one for your operating system and CPU. It uses the repository's manifest if that lists the binaries, and otherwise recognizes the usual build directories and file names, such as `bin/<name>-linux-amd64` or `dist/<name>_darwin_arm64/<name>`. The executable's header is checked, so a binary for another system is never installed.
+
+When the binary cannot be identified, `aitools` lists the executables in the repository and asks which one to use. The choice is saved for later installs and updates, and [sync](#syncing-between-hosts) copies it to the other machine. `aitools update <name> --choose-binary` changes it. The rules are specified in [ABOUT.md](ABOUT.md#binaries).
+
 ### Ownership and safety
 
 - `aitools` records every install. A file or entry at a destination without a record is *foreign*: `install` stops instead of replacing it, and `uninstall` leaves it alone, unless `--force` is given.
@@ -256,7 +267,7 @@ Antigravity accepts comments and trailing commas in its JSON configuration and m
 
 Rules files follow the same ownership rules as tools: a rules file that already exists on the target and was not put there by a sync is foreign. A symbolic link on the source is copied as the file it points to. A symbolic link on the target is skipped, even with `--force`, so a setup that links several agents' `AGENTS.md` to one shared file stays intact. Grok also reads Claude Code's and Cursor's rules by default, so syncing those affects Grok on the target as well.
 
-**MCP servers.** The current entry in the source's agent configuration is copied, including changes made after installation. Paths of the server's binary and payload are rewritten for the target. Secrets stored literally in the entry are copied as they are; placeholders stay placeholders, and the target never prompts. Plans and logs never show configuration values. For an MCP server with a native binary, the target receives the binary for its own operating system and CPU: the installed one when both machines match, otherwise the variant kept from the same install (see [ABOUT.md](ABOUT.md#binaries-for-several-platforms)). The target keeps the other variants too, so it can sync the server onward. A binary shared by several agents travels once per sync. When the repository shipped no binary for the target's system, sync leaves that server out with a note, and `--overwrite` keeps any copy the target already has.
+**MCP servers.** The current entry in the source's agent configuration is copied, including changes made after installation. Paths of the server's binary and payload are rewritten for the target. Secrets stored literally in the entry are copied as they are; placeholders stay placeholders, and the target never prompts. Plans and logs never show configuration values. For an MCP server with a native binary, the target receives the binary for its own operating system and CPU: the installed one when both machines match, otherwise the variant kept from the same install (see [ABOUT.md](ABOUT.md#binaries)). The target keeps the other variants too, so it can sync the server onward. A binary shared by several agents travels once per sync. Binaries you chose by hand are remembered on the target as well. When the repository shipped no binary for the target's system, sync leaves that server out with a note, and `--overwrite` keeps any copy the target already has.
 
 **Install records on the target.** Synced skills and MCP servers are recorded on the target as if installed there, so `installed`, `update`, and `uninstall` work on them. A source that is a local checkout on the source machine is recorded as its `origin` URL.
 
@@ -270,7 +281,7 @@ Rules files follow the same ownership rules as tools: a rules file that already 
 
 - `installs.json`: the install records behind `installed`, `update`, `uninstall`, and `sync`
 - `rules.json`: the rules files that sync manages
-- `config.json`: the default source set with `use`
+- `config.json`: the default source set with `use`, and the MCP server binaries you chose
 - `repos/`: cached remote snapshots
 - `trash/`: the files the last run removed or rewrote
 

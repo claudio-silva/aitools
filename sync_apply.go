@@ -340,6 +340,7 @@ func (pl *planner) planMcps(m *bundleManifest, scope []string, data *stateData) 
 		synced[target.key(item.Name)] = true
 		pl.planMcp(item, target, data)
 	}
+	pl.planChoices(m, data)
 	if pl.mode != modeOverwrite {
 		return
 	}
@@ -370,6 +371,36 @@ func (pl *planner) planMcps(m *bundleManifest, scope []string, data *stateData) 
 			dropInstall(data, e.Name, target, "mcp")
 			saveState(data)
 		})
+	}
+}
+
+// planChoices copies the source's binary choices for the synced servers, so
+// an update on this host does not ask again.
+func (pl *planner) planChoices(m *bundleManifest, data *stateData) {
+	saved := loadConfig().Binaries
+	for _, c := range m.Choices {
+		c := c
+		system, ok := parseSystem(c.System)
+		if !ok || system != c.System || !skillNameRe.MatchString(c.Name) || !cleanRel(c.Path, false) ||
+			!strings.HasPrefix(c.Repo, "https://") {
+			pl.conflict("MCP server %q: invalid binary choice in the bundle", c.Name)
+			continue
+		}
+		key := c.Repo + "#" + c.Name
+		if saved[key][c.System] == c.Path {
+			continue
+		}
+		if pl.mode == modeUpdate {
+			managed := false
+			for _, e := range data.Installs {
+				managed = managed || e.kind() == "mcp" && e.Scope == "global" && e.Name == c.Name
+			}
+			if !managed {
+				continue
+			}
+		}
+		pl.plan.Changes = append(pl.plan.Changes, fmt.Sprintf("save the binary choice for MCP server %s on %s", c.Name, c.System))
+		pl.plan.ops = append(pl.plan.ops, func() { saveChoice(key, c.System, c.Path) })
 	}
 }
 

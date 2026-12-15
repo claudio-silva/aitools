@@ -41,7 +41,7 @@ Put an `aitools.json` next to `SKILL.md`, or describe the skill under `skills.<n
   - `platforms` limits the entry to some of the skill's platforms, e.g. a Codex-only metadata file in an otherwise cross-platform skill.
 - `remove` — paths deleted on install and on uninstall when present. Use it for retired skill directories and obsolete files a previous version installed. A path another recorded install still uses is kept.
 
-`SKILL.md` must end up in the destination skill directory. Unknown keys are rejected.
+`SKILL.md` must end up in the destination skill directory.
 
 Variables in `to` and `remove` (longer names expand first):
 
@@ -77,40 +77,63 @@ An MCP server is a directory whose `aitools.json` has a `settings` key — any d
 - `platforms` (optional): a subset of `cursor`, `codex`, `claude-code`, `devin`, `agy`, `grok`. Omitted means all.
 - `files` (optional) — payload paths relative to the server directory, copied to `~/.local/share/ai-tools/mcp/<name>/`. Entries are strings or `{"from", "to"}` objects, where `to` may use `$SERVER_DIR` and `$HOME`.
 - `message` (optional) — shown after install.
-- `bin/<name>-<os>-<arch>` or `bin/<name>` (optional): a shipped binary, copied to `~/bin` or `~/.local/bin` on install. See [Binaries for several platforms](#binaries-for-several-platforms).
+- `binaries` (optional): which file is the server's binary on each operating system and CPU. Only needed when `aitools` cannot find the binaries by itself; see [Binaries](#binaries).
 
 Three shapes, in order of how much they ship:
 
-1. **Binary server** — ship `bin/<name>`; use `$BINARY` in `settings.command`. The binary is copied to the user's bin directory.
+1. **Binary server**: ship a binary; use `$BINARY` in `settings.command`. The binary is copied to `~/bin` or `~/.local/bin`. See [Binaries](#binaries).
 2. **Script server** — ship sources via `files`; use `$SERVER_DIR` in `settings` (e.g. `"command": "python3", "args": ["$SERVER_DIR/server.py"]`).
 3. **External server** — no `bin/`, no `files`; `settings` alone describes the launcher (`npx`, `uvx`, a remote `url`, …). These fit well in the root `aitools.json`.
 
 Placeholders in `settings` string values: `$BINARY` is the installed binary path, `$SERVER_DIR` the managed payload directory. Any other `$NAME` is filled from the environment at install time — on a TTY the user is prompted for missing values (an empty answer leaves the placeholder), and `--raw` writes placeholders as-is.
 
-Unknown keys are rejected.
+### Binaries
 
-### Binaries for several platforms
+A binary server can ship one binary per operating system and CPU. `aitools` settles which file to install in this order:
 
-A binary server can ship one binary per operating system and CPU in its `bin/` directory, named `<name>-<os>-<arch>` with Go's names for both (`darwin`, `linux`; `arm64`, `amd64`):
+1. The `binaries` key of the server's `aitools.json`.
+2. A choice the user made earlier.
+3. A file whose name or directory identifies the system, in one of the usual build directories.
+4. A file named exactly like the server, in one of the same directories. Its header tells which system it is for; scripts are taken as portable.
+5. Asking the user.
 
-```text
-mcp/imagen/
-  aitools.json
-  bin/
-    imagen                 Apple silicon build, for aitools versions before 0.3.0
-    imagen-darwin-arm64
-    imagen-darwin-amd64
-    imagen-linux-amd64
-    imagen-linux-arm64
+**Automatic recognition.** The directories `bin/`, `dist/`, `dist/bin/`, `build/`, `build/bin/`, `out/`, `release/`, and `target/` are searched, first in the server's directory and then at the repository root. Common layouts are recognized, for example for a server named `imagen`:
+
+| Layout | Typical origin |
+| --- | --- |
+| `bin/imagen-linux-amd64`, `dist/imagen_Darwin_x86_64` | Makefiles, release scripts |
+| `dist/imagen_linux_amd64_v1/imagen` | GoReleaser |
+| `build/linux-arm64/imagen`, `out/linux/arm64/imagen` | One directory per system |
+| `target/x86_64-unknown-linux-gnu/release/imagen` | Cargo |
+| `bin/imagen` | A single build |
+
+Common aliases are accepted: `macos`, `mac`, and `osx` for `darwin`; `x64` and `x86_64` for `amd64`; `aarch64` for `arm64`; `universal` and `all` for a macOS binary that runs on every CPU. Names with any other word, such as archives and checksums, are ignored. A binary whose header contradicts its name is ignored with a warning. Git must track the files: build directories are often listed in `.gitignore`. For a server whose `settings` do not use `$BINARY`, only `bin/` is searched.
+
+**Other names and directories.** List the files under `binaries`:
+
+```json
+{
+  "settings": { "command": "$BINARY" },
+  "binaries": {
+    "darwin/*": "../../artifacts/imagen-mac",
+    "linux/amd64": "../../artifacts/imagen-server-x64",
+    "linux/arm64": "../../artifacts/imagen-server-arm"
+  }
+}
 ```
 
-- **Install:** `aitools` copies the file for the running system to the user's bin directory, falling back to `bin/<name>` when there is none. It also keeps every `<name>-<os>-<arch>` file of the installed version in `~/.local/share/ai-tools/binaries/<name>/`.
+A key is `<os>/<arch>`, `<os>/*` for every CPU, or `*` for every system (a script, for example); the most specific one applies. Paths are relative to the server's directory and must stay inside the repository. The list is authoritative: `aitools` reports a system that is not listed, or a listed file that is missing, instead of looking elsewhere.
+
+**Asking.** When nothing above settles the binary, `install` and `update` show the executables found in the repository with the system each one is for, and ask which to use. The answer is saved in `~/.local/state/ai-tools/config.json` and used for later installs and updates, for as long as the file exists; sync copies it with the server. `--choose-binary` asks again, also when a binary was found automatically. Without a terminal, a server named on the command line is an error that lists the candidates, and `--all` skips it with a warning.
+
+**What happens with the binaries:**
+
+- **Install:** the binary for the running system is copied to the user's bin directory. All the binaries identified for the installed version are kept in `~/.local/share/ai-tools/binaries/<name>/`.
 - **Sync:** a machine with another operating system or CPU receives the matching file from that copy, so it gets the same version as the source's install. The target also receives the other variants, so it can sync the server onward to a third system. When no file matches, sync leaves the server out with a note.
-- **Compatibility:** the convention needs no manifest key, so aitools versions older than 0.3.0 still read the repository. They only use `bin/<name>`, so keep shipping it while users run those versions. `bin/<name>` is never sent to another system, because its target system is unknown.
 
 ## The root aitools.json
 
-Optional. It can hold three keys:
+Optional. It can hold these keys:
 
 ```json
 {
@@ -123,6 +146,20 @@ Optional. It can hold three keys:
 - `exclude` — applied to every skill, before the skill's own `exclude`. Handy for leaving per-skill READMEs out of installs.
 - `skills` — skill metadata by skill name, as an alternative to per-skill files.
 - `mcp` — MCP servers by name, each with an optional `path`.
+
+## Compatibility with other aitools versions
+
+A key that `aitools` does not know, in any `aitools.json`, is ignored with a warning; so is an unknown platform name. A repository can therefore adopt new features while some of its users run older versions.
+
+When a manifest does not work correctly without a newer version, set `aitoolsVersion` in it to the version it was written for:
+
+```json
+{ "aitoolsVersion": "0.3" }
+```
+
+An older `aitools` then refuses the repository and tells the user to update. The user can pass `--no-version-check` to use the repository anyway. The key is accepted in the root manifest and in those of skills and MCP servers.
+
+aitools 0.2.0 and earlier reject unknown keys, `aitoolsVersion` and `binaries` included. To support users of those versions, leave both out and ship `bin/<name>`, the only binary they recognize.
 
 ## Example
 
@@ -168,7 +205,7 @@ MCP configs:
 - `install` copies the skill's files and records the install in `~/.local/state/ai-tools/installs.json` (including which source repository it came from).
 - A destination that already exists and wasn't installed by aitools is left alone — the install fails for that destination rather than overwriting foreign files.
 - Reinstalling replaces managed files and deletes files inside the skill directory that the repository no longer ships.
-- `uninstall` deletes recorded paths and the skill's `remove` paths, keeping paths still used by another recorded install. Deletions go to `~/.Trash` when possible, and are deleted permanently when it can't take them (e.g. a different volume). Paths outside the platform tool directories are never removed, and a symlinked install aborts the operation.
+- `uninstall` deletes recorded paths and the skill's `remove` paths, keeping paths still used by another recorded install. Deleted files are kept in `~/.local/state/ai-tools/trash` until the next run that changes something. Paths outside the platform tool directories are never removed, and a symlinked install aborts the operation.
 - An MCP entry in a platform config that aitools didn't record is left in place. `uninstall` removes the recorded binary/payload copies when no other install needs them; for a foreign entry it only removes the config key — never files it didn't write. `install --force`/`uninstall --force` override the foreign-entry guards.
 - `update` reinstalls tools whose repository copy is newer — comparing the repository files' modification times against the installed copies.
 
@@ -206,6 +243,8 @@ aitools setup [--remove]
 | `-n`, `--dry-run` | Print planned changes without touching files |
 | `-f`, `--force` | `install`: replace a foreign tool occupying the destination. `uninstall`: also remove copies with no install record |
 | `--version` | With `installed`, append each tool's version |
+| `--choose-binary` | With `install`/`update`, choose again which repository file is an MCP server's binary |
+| `--no-version-check` | Use a repository whose `aitoolsVersion` is newer than this `aitools` |
 | `--raw` | With `install`/`update`, write `$NAME` placeholders instead of filling them |
 | `-h`, `--help` | Command and option summary |
 

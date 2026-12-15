@@ -37,7 +37,7 @@ func (a *cliArgs) syncFlagsUsed() bool {
 
 func validateSync(args *cliArgs) *syncArgs {
 	if args.scopeGlobal || args.local || args.directory != "" || args.all || args.raw ||
-		args.keys || args.remove || args.showVersion {
+		args.keys || args.remove || args.showVersion || args.chooseBinary || args.noVersionCheck {
 		die("sync takes an endpoint, a direction, a mode, and --platform, --sync-*, --bootstrap, --auto-update, --dry-run, --force, --yes")
 	}
 	positional := args.names
