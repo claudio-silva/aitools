@@ -454,7 +454,7 @@ func (pl *planner) planMcp(item bundleItem, target Target, data *stateData) {
 			pl.conflict("%s: %s exists and was not installed by aitools (use --force to replace it)", label, displayLink(dest))
 			return
 		}
-		if !hasContent(dest, binFile.SHA256) {
+		if !hasContent(dest, binFile.SHA256) || !isExecutable(dest) {
 			differs = true
 		}
 		pl.claim(dest, binFile.SHA256)
@@ -529,6 +529,9 @@ func (pl *planner) planMcp(item bundleItem, target Target, data *stateData) {
 		if binFile != nil && !hasContent(dest, binFile.SHA256) {
 			copyFile(binFile.src, dest)
 		}
+		if binFile != nil {
+			makeExecutable(dest)
+		}
 		if payload != "" {
 			if payloadForeign && present(payload) && !serverDirRecorded(data, payload) {
 				trashPath(payload)
@@ -562,9 +565,11 @@ func (pl *planner) planMcp(item bundleItem, target Target, data *stateData) {
 				}
 			}
 			for _, f := range stashFiles {
-				if p := filepath.Join(dir, f.Rel); !hasContent(p, f.SHA256) {
+				p := filepath.Join(dir, f.Rel)
+				if !hasContent(p, f.SHA256) {
 					copyFile(f.src, p)
 				}
+				makeExecutable(p)
 			}
 		}
 		writeServer(config, item.Name, settings)

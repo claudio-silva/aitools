@@ -561,6 +561,14 @@ func binaryStashDir(name string) string {
 	return filepath.Join(dataRoot(), "ai-tools", "binaries", name)
 }
 
+// makeExecutable adds the execute bits: repositories may ship binaries
+// without them.
+func makeExecutable(p string) {
+	if st, err := os.Stat(p); err == nil && st.Mode().Perm()&0o111 != 0o111 {
+		os.Chmod(p, st.Mode().Perm()|0o111)
+	}
+}
+
 // stashBinaries replaces the stash of name with the server's per-runtime
 // binaries (or removes it when the server ships none).
 func stashBinaries(server *McpServer) {
@@ -580,7 +588,9 @@ func stashBinaries(server *McpServer) {
 	sort.Strings(keys)
 	for _, key := range keys {
 		goos, arch, _ := strings.Cut(strings.ReplaceAll(key, "*", "all"), "/")
-		copyFile(server.Binaries[key], filepath.Join(tmp, runtimeBinaryName(server.Name, goos, arch)))
+		p := filepath.Join(tmp, runtimeBinaryName(server.Name, goos, arch))
+		copyFile(server.Binaries[key], p)
+		makeExecutable(p)
 	}
 	os.RemoveAll(dir)
 	if err := os.Rename(tmp, dir); err != nil {

@@ -510,10 +510,7 @@ func copyBinary(server *McpServer, dest string, dryRun bool, verb string) {
 		die("cannot create %s: %v", display(filepath.Dir(dest)), err)
 	}
 	copyFile(server.Binary, dest)
-	st, err := os.Stat(dest)
-	if err == nil {
-		os.Chmod(dest, st.Mode()|0o111)
-	}
+	makeExecutable(dest)
 	if mtime, ok := fileMtime(server.Binary); ok {
 		os.Chtimes(dest, mtime, mtime)
 	}

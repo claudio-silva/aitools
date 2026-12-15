@@ -353,3 +353,37 @@ func TestBinaryFlags(t *testing.T) {
 		mustDie(t, func() { validate(parseArgs(argv)) })
 	}
 }
+
+// Repositories may ship binaries without execute bits; installed, stashed,
+// and synced copies get them.
+func TestBinariesAreMadeExecutable(t *testing.T) {
+	src, dst := newHost(t, "codex"), newHost(t, "codex")
+	src.use()
+	_, server := binaryRepo(t, usesBinary, map[string]string{"srv/bin/srv-" + runtime.GOOS + "-" + runtime.GOARCH: native()})
+	bin := src.path(".local/bin/srv")
+	copyBinary(server, bin, false, "installed")
+	stashed := stashedBinary("srv", runtime.GOOS, runtime.GOARCH)
+	if isExecutable(server.Binary) || !isExecutable(bin) || !isExecutable(stashed) {
+		t.Fatal("wrong execute bits after install")
+	}
+	cfg := mcpConfigPath("codex", "global", "")
+	writeServer(cfg, "srv", map[string]any{"command": resolve(bin)})
+	data := loadState()
+	data.Installs = append(data.Installs, installEntry{Kind: "mcp", Name: "srv", Platform: "codex", Scope: "global",
+		ConfigPath: resolve(cfg), BinaryPath: resolve(bin)})
+	saveState(data)
+	os.Chmod(bin, 0o644) // as sent by a host with the wrong mode
+	os.Chmod(stashed, 0o644)
+	bundle := export(src, dst, "mcp")
+	apply(dst, bundle, modeMerge, false)
+	dst.use()
+	got := dst.path(".local/bin/srv")
+	if !isExecutable(got) || !isExecutable(stashedBinary("srv", runtime.GOOS, runtime.GOARCH)) {
+		t.Error("synced binaries not executable")
+	}
+	// a copy that lost the bits is repaired
+	os.Chmod(got, 0o644)
+	if plan := apply(dst, bundle, modeMerge, false); len(plan.Changes) != 1 || !isExecutable(got) {
+		t.Errorf("not repaired: %v", plan.Changes)
+	}
+}

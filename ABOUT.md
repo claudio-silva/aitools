@@ -128,7 +128,7 @@ A key is `<os>/<arch>`, `<os>/*` for every CPU, or `*` for every system (a scrip
 
 **What happens with the binaries:**
 
-- **Install:** the binary for the running system is copied to the user's bin directory. All the binaries identified for the installed version are kept in `~/.local/share/ai-tools/binaries/<name>/`.
+- **Install:** the binary for the running system is copied to the user's bin directory and made executable, even if the repository's file is not. All the binaries identified for the installed version are kept in `~/.local/share/ai-tools/binaries/<name>/`.
 - **Sync:** a machine with another operating system or CPU receives the matching file from that copy, so it gets the same version as the source's install. The target also receives the other variants, so it can sync the server onward to a third system. When no file matches, sync leaves the server out with a note.
 
 ## The root aitools.json
