@@ -136,6 +136,7 @@ Remote sources must currently be public repositories. A remote repository is dow
 | `sync <host>` | Copy managed tools and rules to or from another host; see [Syncing between hosts](#syncing-between-hosts) |
 | `setup [--remove]` | Install or remove the `aitools` binary itself |
 | `self-update [version]` | Replace the installed `aitools` with the latest or a given release |
+| `help [command]` | Show the general help, or a command's options and examples |
 | `version`, `--version`, `-v` | Print the `aitools` version |
 
 ### Options
@@ -155,7 +156,7 @@ Remote sources must currently be public repositories. A remote repository is dow
 | `--keys` | With `update`, also re-resolve secrets in config entries that are not outdated |
 | `--version` | With `installed`, append each tool's version |
 
-Without `--platform`, a tool is installed for every platform it supports. Antigravity and Grok are only included when their agent is installed, so `aitools` does not create `~/.gemini` or `~/.grok` on machines that don't use them. `aitools help` shows the complete list of options.
+Without `--platform`, a tool is installed for every platform it supports. Antigravity and Grok are only included when their agent is installed, so `aitools` does not create `~/.gemini` or `~/.grok` on machines that don't use them. `aitools help <command>`, or `aitools <command> --help`, shows a command's options and examples.
 
 ## Syncing between hosts
 

@@ -246,6 +246,6 @@ aitools setup [--remove]
 | `--choose-binary` | With `install`/`update`, choose again which repository file is an MCP server's binary |
 | `--no-version-check` | Use a repository whose `aitoolsVersion` is newer than this `aitools` |
 | `--raw` | With `install`/`update`, write `$NAME` placeholders instead of filling them |
-| `-h`, `--help` | Command and option summary |
+| `-h`, `--help` | General help, or with a command, its options and examples |
 
 A named tool is never installed to a platform it doesn't support. With `--all`, unsupported platforms are skipped.

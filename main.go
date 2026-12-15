@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime/debug"
 	"sort"
 	"strings"
@@ -42,170 +41,6 @@ func versionString() string {
 }
 
 const aboutURL = "https://github.com/claudio-silva/aitools/blob/main/ABOUT.md"
-
-const helpText = `The tool manager for AI coding agents.
-
-Tools are currently Skills and MCP servers.
-List, install, update, remove or get information about tools, from any compatible Git repository.
-
-Commands:
-  use [<repo>]           Show or set the default source repository.
-                         'use -' clears it.
-  install [tool...]      Install tools. Defaults to --global.
-  update [tool...]       Reinstall installed tools whose repository copy is
-                         newer. No names, or --all, updates every outdated
-                         install. Defaults to --global. Uninstalls, then
-                         installs.
-  uninstall [tool...]    Remove tools this command installed.
-                         Defaults to --global.
-  list [tool...]         List tools in the source repository, by platform.
-  installed [tool...]    List tools installed on each platform.
-                         Defaults to both global and local.
-  about|info|show <tool> Show information about a tool, including install
-                         status (◉ managed, ◎ other, ▲ update, or not
-                         installed).
-  pull                   Refresh the source repository snapshot (git pull for
-                         local clones, re-download for remote repos).
-  cache                  List cached repository snapshots.
-  cache clear [<repo>]   Drop cached snapshots (all, or one repo).
-  setup                  Installs or removes this command globally, for easy
-                         access.
-  self-update [version]  Replace the installed aitools with the latest release,
-                         or with the given version.
-  sync <host>            Copy managed skills, MCP servers, and rules files to
-                         or from another host over ssh. Needs a direction
-                         and a mode (see "sync options").
-  version                (or --version, -v) Show the aitools version.
-  help                   (or --help) Show this help.
-
-Repository sources:
-  The optional first argument selects the repository for that command;
-  otherwise the 'use' default applies. A source is a local path, a URL, or
-  a shorthand:
-    owner/repo                     github.com/owner/repo
-    @gh/owner/repo                 github.com
-    @bb/owner/repo                 bitbucket.org
-    @gl/group/repo                 gitlab.com
-    https://github.com/owner/repo  full URLs
-    ./path or /path                local directories
-  Remote repos are downloaded once, cached, and refreshed by 'pull' or 'use'.
-
-Options:
-  -g, --global           User-level directories. Default for install, update,
-                         and uninstall. Combine with --local to use both scopes.
-                         For installed, show the user-level directories.
-  -l, --local            Project directories. Combine with --global to use
-                         both scopes. For installed, show the project.
-  -C, --directory DIR    Project directory for --local. Default: current
-                         directory.
-  -p, --platform NAME    cursor, codex, claude-code, devin, agy (Antigravity),
-                         or grok. Repeat the flag, or pass a comma-separated
-                         list. Default: every platform the tool supports;
-                         agy and grok only when their agent is installed.
-  -a, --all              install: every matching tool in the repo. update:
-                         every outdated install. uninstall: every recorded
-                         install for the selected scope and platforms.
-  -n, --dry-run          Show what install, update, or uninstall would change.
-  --version              With installed, append each tool's version.
-  --raw                  With install or update, write MCP $NAME placeholders
-                         instead of filling them from the environment.
-  --keys                 With update, also re-resolve secrets and rewrite the
-                         config entries of installs that are not outdated.
-  --choose-binary        With install or update, choose again which file of the
-                         repository is an MCP server's binary. aitools asks by
-                         itself when it cannot tell, and saves the answer.
-  --no-version-check     Use a repository whose aitools.json was written for a
-                         newer aitools.
-  -f, --force            install: replace a tool at the destination that was
-                         not installed by this command. uninstall: also remove
-                         copies that have no install record. install, update,
-                         uninstall: rewrite JSON configs that contain comments
-                         (the comments are lost).
-  -h, --help             Show this help.
-
-sync options:
-  <host>                 [user@]host[:port], or [user@][ipv6]:port. Other ssh
-                         settings come from ~/.ssh/config.
-  --outbound             Copy from this host to <host>.
-  --inbound              Copy from <host> to this host.
-  --overwrite            Mirror: install, replace, and remove managed items
-                         so the target matches the source (asks before
-                         removing anything).
-  --merge                Install and replace; never remove.
-  --update               Only replace items the target already manages.
-  --sync-skills, --sync-mcp, --sync-rules
-                         Limit the kinds synced. Default: all three.
-  -p, --platform NAME    Limit the platforms. Only platforms whose agent is
-                         installed on both hosts are synced.
-  --bootstrap            Install aitools on <host> when it is missing.
-  --auto-update          Update aitools on <host> when it is older than this
-                         one (major or minor version).
-  -n, --dry-run          Show the plan without changing anything.
-  -f, --force            Replace items aitools did not install.
-  --yes                  Accept the removals --overwrite implies, without a
-                         prompt.
-
-setup options:
-  --remove               Remove ~/bin/aitools or ~/.local/bin/aitools when it
-                         is a copy of, or a link to, this executable.
-
-Install locations:
-
-  Skills
-  Platform      Global                    Local
-  cursor        ~/.cursor/skills          .cursor/skills
-  codex         $CODEX_HOME/skills        .agents/skills
-  claude-code   ~/.claude/skills          .claude/skills
-  devin         ~/.config/devin/skills    .devin/skills
-  agy           ~/.gemini/config/skills   .agents/skills
-  grok          $GROK_HOME/skills         .grok/skills
-
-  MCP configs
-  Platform      Global                            Local
-  cursor        ~/.cursor/mcp.json                .cursor/mcp.json
-  codex         $CODEX_HOME/config.toml           .codex/config.toml
-  claude-code   ~/.claude.json                    .mcp.json
-  devin         ~/.config/devin/mcp_config.json   .devin/mcp_config.json
-  agy           ~/.gemini/config/mcp_config.json  .agents/mcp_config.json
-  grok          $GROK_HOME/config.toml            .grok/config.toml
-
-Notes:
-  installed displays:
-    ◎ for 3rd party tools,
-    ◉ for tools managed by this installer,
-    ▲ for managed tools that can be updated.
-  Version numbers have the vYYMMDDHHmm format, which is derived from the tool
-  files' modification time (whichever file is newer).
-  $CODEX_HOME defaults to ~/.codex, $GROK_HOME to ~/.grok.
-  MCP servers can ship scripts or native binaries, one per OS and CPU if
-  needed; see "Binaries" at the address below.
-  Removed and rewritten files of the last run are kept in
-  ~/.local/state/aitools/trash.
-
-Examples:
-  aitools use @gh/claudio-silva/ai-toolbox
-  aitools list
-  aitools list @gh/owner/repo --platform cursor
-  aitools show imagen
-  aitools installed
-  aitools installed --version
-  aitools install --all
-  aitools install imagen
-  aitools install imagen --raw  #doesn't fill in API keys, etc.
-  aitools install @gh/owner/repo cua-driver -p codex
-  aitools uninstall auto-routing
-  aitools update
-  aitools update imagen
-  aitools pull
-  aitools cache clear
-  aitools setup
-  aitools setup --remove
-  aitools self-update
-  aitools sync dev@devbox.example.com --outbound --merge --dry-run
-  aitools sync devbox --inbound --overwrite --sync-skills -p codex
-
-The repository format (discovery and aitools.json) is specified at ABOUT_URL
-`
 
 type cliArgs struct {
 	command     string
@@ -364,18 +199,6 @@ func parseArgs(argv []string) *cliArgs {
 	}
 	args.names = positional
 	return args
-}
-
-func wantsHelp(argv []string) bool {
-	for _, arg := range argv {
-		if arg == "--" {
-			break
-		}
-		if arg == "-h" || arg == "--help" {
-			return true
-		}
-	}
-	return false
 }
 
 var commandNames = map[string]bool{
@@ -762,108 +585,6 @@ func installedScopes(args *cliArgs) ([]string, string) {
 	return scopes, project
 }
 
-// --- help --------------------------------------------------------------------
-
-var helpHeadings = map[string]bool{
-	"Commands:": true, "Options:": true, "setup options:": true,
-	"Install locations:": true, "Notes:": true, "Examples:": true,
-	"Repository sources:": true,
-}
-
-var (
-	reUsage   = regexp.MustCompile(`^(Usage: |usage: )(\S+)(.*)$`)
-	reCommand = regexp.MustCompile(`^(  )([a-z][\w-]*)(.*)$`)
-	reOption  = regexp.MustCompile(`^(  )(-.*)(\s{2,}.*)$`)
-	reExample = regexp.MustCompile(`^(  )(aitools)(.*)$`)
-)
-
-func colorizeHelp(text string) string {
-	if !colorEnabled() {
-		return text
-	}
-	// palette from Python's argparse theme
-	const (
-		usage, prog, progExtra = "1;34", "1;35", "35"
-		heading, action        = "1;34", "1;32"
-		longOpt, shortOpt      = "1;36", "1;32"
-		summaryAction, reset   = "32", "0"
-	)
-	st := func(code, s string) string { return "\x1b[" + code + "m" + s + "\x1b[0m" }
-	colorFlags := func(s string) string {
-		var parts []string
-		for _, token := range strings.Split(s, ", ") {
-			if strings.HasPrefix(token, "--") {
-				parts = append(parts, st(longOpt, token))
-			} else if strings.HasPrefix(token, "-") {
-				parts = append(parts, st(shortOpt, token))
-			} else {
-				parts = append(parts, token)
-			}
-		}
-		return strings.Join(parts, ", ")
-	}
-	var out strings.Builder
-	for _, line := range strings.SplitAfter(text, "\n") {
-		body := strings.TrimSuffix(line, "\n")
-		nl := ""
-		if body != line {
-			nl = "\n"
-		}
-		if m := reUsage.FindStringSubmatch(body); m != nil {
-			out.WriteString(st(usage, m[1]) + st(prog, m[2]) + st(progExtra, m[3]) + nl)
-			continue
-		}
-		if helpHeadings[body] {
-			out.WriteString(st(heading, body) + nl)
-			continue
-		}
-		if m := reCommand.FindStringSubmatch(body); m != nil {
-			if commandNames[m[2]] {
-				out.WriteString(m[1] + st(action, m[2]) + m[3] + nl)
-				continue
-			}
-		}
-		if m := reOption.FindStringSubmatch(body); m != nil {
-			out.WriteString(m[1] + colorFlags(m[2]) + m[3] + nl)
-			continue
-		}
-		if m := reExample.FindStringSubmatch(body); m != nil {
-			out.WriteString(m[1] + st(prog, m[2]) + m[3] + nl)
-			continue
-		}
-		const aboutPrefix = "The repository format (discovery and aitools.json) is specified at "
-		if strings.HasPrefix(body, aboutPrefix) {
-			path := strings.TrimSuffix(strings.TrimPrefix(body, aboutPrefix), ".")
-			period := ""
-			if strings.HasSuffix(body, ".") {
-				period = "."
-			}
-			out.WriteString(aboutPrefix + "\x1b[34m" + path + "\x1b[0m" + period + nl)
-			continue
-		}
-		if strings.HasPrefix(body, "installed displays:") {
-			out.WriteString(st(summaryAction, "installed") + body[len("installed"):] + nl)
-			continue
-		}
-		if body == "  Skills" || body == "  MCP configs" {
-			out.WriteString(st(heading, body) + nl)
-			continue
-		}
-		if matched, _ := regexp.MatchString(`^  Platform\s+Global\s+Local`, body); matched {
-			out.WriteString("\x1b[1m" + body + "\x1b[0m" + nl)
-			continue
-		}
-		out.WriteString(line)
-	}
-	return out.String()
-}
-
-func showHelp() {
-	fmt.Println("usage: aitools <command> [options] [tool...]")
-	fmt.Println()
-	fmt.Print(colorizeHelp(strings.ReplaceAll(helpText, "ABOUT_URL", aboutURL)))
-}
-
 // --- setup -------------------------------------------------------------------
 
 func pathDirOnPath(dir string) bool {
@@ -1069,8 +790,8 @@ func run(argv []string) (code int) {
 			panic(r)
 		}
 	}()
-	if wantsHelp(argv) {
-		showHelp()
+	if topic, ok := helpTopic(argv); ok {
+		showHelp(topic)
 		return 0
 	}
 	if len(argv) > 0 && (argv[0] == "--version" || argv[0] == "-v" || argv[0] == "version") {
@@ -1095,12 +816,8 @@ func run(argv []string) (code int) {
 		fmt.Println("usage: aitools <command> [options] [tool...]")
 		return 1
 	}
-	if args.command == "help" {
-		showHelp()
-		return 0
-	}
 	if !commandNames[args.command] {
-		die("unknown command %s", args.command)
+		die("unknown command %s; see aitools help", args.command)
 	}
 	if args.command == "info" || args.command == "show" {
 		args.command = "about"
@@ -1204,7 +921,7 @@ func run(argv []string) (code int) {
 			fmt.Println("nothing to update")
 		}
 	default:
-		die("unknown command %s", args.command)
+		die("unknown command %s; see aitools help", args.command)
 	}
 	return 0
 }
