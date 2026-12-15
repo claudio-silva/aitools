@@ -230,6 +230,8 @@ type cliArgs struct {
 	bootstrap, autoUpdate        bool
 	syncSkills, syncMcp          bool
 	syncRules, yes               bool
+	listAlias                    bool
+	saveAlias, deleteAlias       *string
 }
 
 func (a *cliArgs) with(names []string, all bool) *cliArgs {
@@ -263,11 +265,14 @@ var boolLong = map[string]func(*cliArgs){
 	"--sync-mcp":    func(a *cliArgs) { a.syncMcp = true },
 	"--sync-rules":  func(a *cliArgs) { a.syncRules = true },
 	"--yes":         func(a *cliArgs) { a.yes = true },
+	"--list-alias":  func(a *cliArgs) { a.listAlias = true },
 	"--help":        func(a *cliArgs) {},
 }
 var valueLong = map[string]func(*cliArgs, string){
-	"--directory": func(a *cliArgs, v string) { a.directory = v },
-	"--platform":  func(a *cliArgs, v string) { a.platforms = append(a.platforms, v) },
+	"--directory":    func(a *cliArgs, v string) { a.directory = v },
+	"--platform":     func(a *cliArgs, v string) { a.platforms = append(a.platforms, v) },
+	"--save-alias":   func(a *cliArgs, v string) { a.saveAlias = &v },
+	"--delete-alias": func(a *cliArgs, v string) { a.deleteAlias = &v },
 }
 var boolShort = map[byte]func(*cliArgs){
 	'g': func(a *cliArgs) { a.scopeGlobal = true },
@@ -386,7 +391,7 @@ func validate(args *cliArgs) {
 		return // validateSync checks sync's options
 	}
 	if args.syncFlagsUsed() {
-		die("--outbound, --inbound, --overwrite, --merge, --update, --bootstrap, --auto-update, --sync-*, and --yes apply to sync")
+		die("--outbound, --inbound, --overwrite, --merge, --update, --bootstrap, --auto-update, --sync-*, --*-alias, and --yes apply to sync")
 	}
 	switch cmd {
 	case "use":

@@ -190,6 +190,8 @@ type toolConfig struct {
 	// Binaries holds the MCP binaries the user picked when a repository did
 	// not identify them: "<repo>#<server>" → "os/arch" → path in the repo.
 	Binaries map[string]map[string]string `json:"binaries,omitempty"`
+	// SyncAliases are the hosts and options saved with sync --save-alias.
+	SyncAliases map[string]syncAlias `json:"syncAliases,omitempty"`
 }
 
 func loadConfig() toolConfig {

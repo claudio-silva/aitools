@@ -32,7 +32,8 @@ type syncArgs struct {
 // syncFlagsUsed reports whether any sync-only option is set.
 func (a *cliArgs) syncFlagsUsed() bool {
 	return a.outbound || a.inbound || a.overwrite || a.merge || a.updateMode || a.bootstrap ||
-		a.autoUpdate || a.syncSkills || a.syncMcp || a.syncRules || a.yes
+		a.autoUpdate || a.syncSkills || a.syncMcp || a.syncRules || a.yes ||
+		a.listAlias || a.saveAlias != nil || a.deleteAlias != nil
 }
 
 func validateSync(args *cliArgs) *syncArgs {
@@ -124,6 +125,10 @@ func confirmRemovals(plan *syncPlan, yes bool) {
 }
 
 func cmdSync(args *cliArgs) {
+	expandAlias(args)
+	if manageAliases(args) {
+		return
+	}
 	s := validateSync(args)
 	peer := connectPeer(s.endpoint, s.bootstrap, s.update, s.dryRun)
 	if peer.UID == 0 {

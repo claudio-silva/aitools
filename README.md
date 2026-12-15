@@ -170,6 +170,16 @@ aitools sync dev@devbox.example.com --outbound --merge
 aitools sync devbox --inbound --overwrite --sync-skills -p codex
 ```
 
+To repeat a sync, save it under an alias. `--save-alias` saves the host and options without running the sync:
+
+```sh
+aitools sync dev@devbox.example.com --outbound --merge --save-alias dev
+aitools sync dev                  # run it
+aitools sync dev --dry-run        # options can be added or replaced
+aitools sync --list-alias
+aitools sync --delete-alias dev
+```
+
 Every sync needs:
 
 - **A host**: `[user@]host[:port]`, or `[user@][address]:port` for an IPv6 address. Keys, jump hosts, host aliases, and other SSH settings come from `~/.ssh/config`.
@@ -192,6 +202,8 @@ What gets copied:
 The remote host needs `aitools` too. `--bootstrap` installs it there when it is missing, and `--auto-update` updates it when it is older than the local copy. Both run as the SSH user and never use `sudo`.
 
 Before changing anything, `aitools` shows the plan and checks every conflict. A sync stops without changes when it would replace something `aitools` did not install; `--force` allows the replacement. `--overwrite` asks before removing anything; `--yes` accepts without a prompt, which scripts need. A rules file that is a symbolic link on the target is never replaced.
+
+An alias holds the host, direction, mode, kinds, platforms, `--bootstrap`, and `--auto-update`. Options given with an alias replace the saved ones of the same sort: `aitools sync dev --inbound` reverses the direction and keeps the rest. `--dry-run`, `--force`, and `--yes` are never saved, so a saved `--overwrite` still asks before removing anything. Aliases are stored in this machine's `config.json` and are not copied by sync. An alias takes precedence over an SSH host with the same name.
 
 > **Trust:** syncing in either direction means trusting the other machine. An MCP server entry is a command that the agent runs, and sync copies secrets stored in managed MCP configurations as they are.
 
@@ -281,7 +293,7 @@ Rules files follow the same ownership rules as tools: a rules file that already 
 
 - `installs.json`: the install records behind `installed`, `update`, `uninstall`, and `sync`
 - `rules.json`: the rules files that sync manages
-- `config.json`: the default source set with `use`, and the MCP server binaries you chose
+- `config.json`: the default source set with `use`, the MCP server binaries you chose, and the sync aliases
 - `repos/`: cached remote snapshots
 - `trash/`: the files the last run removed or rewrote
 
