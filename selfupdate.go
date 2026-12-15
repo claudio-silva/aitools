@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-const releaseRepo = "claudio-silva/ai-tools"
+const releaseRepo = "claudio-silva/aitools"
 
 // releaseBaseURL and releaseAPIURL are variables so tests can point them at a
 // local server.

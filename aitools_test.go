@@ -772,7 +772,7 @@ func TestSaveStateEmptyInstalls(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", tmp)
 	saveState(&stateData{Version: 1})
-	raw, err := os.ReadFile(filepath.Join(tmp, "ai-tools", "installs.json"))
+	raw, err := os.ReadFile(filepath.Join(tmp, "aitools", "installs.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,7 +13,7 @@ Decisions made during implementation, which supersede the sections below where t
 - **No separate `plan` peer command.** `sync-peer apply --plan-only` returns the plan as JSON; `sync-peer apply --expect=<digest>` applies it (section 5).
 - **Portable sources.** An install record whose source is a local checkout on the source host is exported as the checkout's `origin` URL, or with no source when it has none. A record whose source differs on the target is refreshed without touching files.
 - **Identical foreign rules files are adopted.** A rules file on the target with exactly the source's content is recorded in `rules.json` without `--force`, since no file changes.
-- **MCP binaries across systems (replaces section 13's "same runtime only").** Install keeps every binary identified for the installed version in `~/.local/share/ai-tools/binaries/<name>/`. Sync sends the target's variant from there, so it matches the installed version without fetching the repository. Without a matching variant, the server is withheld: the manifest lists it under `withheld`, the target notes it, and `--overwrite` does not prune the target's copy. The other variants travel with the server (root `stash`), so the target can sync onward; identical files are stored once per bundle.
+- **MCP binaries across systems (replaces section 13's "same runtime only").** Install keeps every binary identified for the installed version in `~/.local/share/aitools/binaries/<name>/`. Sync sends the target's variant from there, so it matches the installed version without fetching the repository. Without a matching variant, the server is withheld: the manifest lists it under `withheld`, the target notes it, and `--overwrite` does not prune the target's copy. The other variants travel with the server (root `stash`), so the target can sync onward; identical files are stored once per bundle.
 - **Binary names are not fixed (replaces section 13's "Normal installation").** A binary comes from the manifest's `binaries` key, a saved user choice, automatic recognition in the usual build directories, or a question to the user, in that order. Executable headers are checked, so a binary for another system is never installed. Choices are stored in `config.json` per repository and server, and sync copies them.
 - **Unknown manifest keys warn instead of failing**, because manifests and installed versions drift apart. `aitoolsVersion` is the explicit way to require a newer version; `--no-version-check` overrides it.
 - **Rules are a third kind of tool**, managed through sync only; installing rules from repositories is not designed yet.
@@ -450,7 +450,7 @@ When sync installs or replaces a skill or MCP server on the target, it writes an
 Rules get their own state file, because older `aitools` versions rewrite `installs.json` and drop unknown fields:
 
 ```text
-~/.local/state/ai-tools/rules.json
+~/.local/state/aitools/rules.json
 ```
 
 ```json
@@ -580,7 +580,7 @@ GOOS=linux GOARCH=amd64 go build ./...
 
 Currently `trashPath` moves deleted paths to `~/.Trash` on macOS ([os_darwin.go:44](../os_darwin.go#L44)). On a headless Linux server, a system trash would grow forever. Replace it with an `aitools`-owned trash that keeps exactly one invocation's worth of deletions, so the last run can be undone by hand.
 
-- Location: `$XDG_STATE_HOME/ai-tools/trash/` (default `~/.local/state/ai-tools/trash/`), on both macOS and Linux.
+- Location: `$XDG_STATE_HOME/aitools/trash/` (default `~/.local/state/aitools/trash/`), on both macOS and Linux.
 - The first time an invocation needs the trash, it empties the trash left by the previous invocation, then stores its own items. Invocations that delete nothing leave the previous trash intact.
 - Each trashed item keeps a record in `trash/manifest.json`: original absolute path, item path inside the trash, kind (file or directory), timestamp, and the command line.
 - Besides deleted paths, save the previous version of every file `aitools` rewrites: agent MCP configs, rules files, `installs.json`, `rules.json`. Then the trash can undo replacements as well as removals.
@@ -807,7 +807,7 @@ Verify on the server:
 - pre-existing destination rules symlinks were skipped rather than replaced;
 - MCP config entries were merged without deleting unrelated entries, and an empty agy `mcp_config.json` is now valid JSON;
 - MCP servers with macOS binaries produced a preflight error rather than a broken installation;
-- `~/.local/state/ai-tools/trash/` holds the previous versions of every rewritten file.
+- `~/.local/state/aitools/trash/` holds the previous versions of every rewritten file.
 
 ## 19. Important implementation constraints
 

@@ -1,10 +1,10 @@
 #!/bin/sh
 # Install or update aitools from the latest GitHub release:
-#   curl -fsSL https://raw.githubusercontent.com/claudio-silva/ai-tools/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/claudio-silva/aitools/main/install.sh | sh
 # Set AITOOLS_VERSION (e.g. 0.2.0) to pick a release.
 set -eu
 
-repo="claudio-silva/ai-tools"
+repo="claudio-silva/aitools"
 fail() { echo "aitools install: $*" >&2; exit 1; }
 
 case "$(uname -s)" in

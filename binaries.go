@@ -29,7 +29,7 @@ import (
 //
 // On install, aitools copies the binary for the running system to ~/bin or
 // ~/.local/bin, and keeps every variant it identified in a stash
-// (~/.local/share/ai-tools/binaries/<name>/). The stash is a snapshot of the
+// (~/.local/share/aitools/binaries/<name>/). The stash is a snapshot of the
 // installed version, so sync can give another host the binary matching what
 // is installed here, without fetching a repository that may have moved on.
 
@@ -558,7 +558,7 @@ func portableSource(source string) (out string) {
 }
 
 func binaryStashDir(name string) string {
-	return filepath.Join(dataRoot(), "ai-tools", "binaries", name)
+	return filepath.Join(dataRoot(), "aitools", "binaries", name)
 }
 
 // makeExecutable adds the execute bits: repositories may ship binaries

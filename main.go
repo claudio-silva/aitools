@@ -41,7 +41,7 @@ func versionString() string {
 	return "dev (" + rev + ")"
 }
 
-const aboutURL = "https://github.com/claudio-silva/ai-tools/blob/main/ABOUT.md"
+const aboutURL = "https://github.com/claudio-silva/aitools/blob/main/ABOUT.md"
 
 const helpText = `The tool manager for AI coding agents.
 
@@ -180,7 +180,7 @@ Notes:
   MCP servers can ship scripts or native binaries, one per OS and CPU if
   needed; see "Binaries" at the address below.
   Removed and rewritten files of the last run are kept in
-  ~/.local/state/ai-tools/trash.
+  ~/.local/state/aitools/trash.
 
 Examples:
   aitools use @gh/claudio-silva/ai-toolbox
@@ -984,7 +984,8 @@ func olderCopy(links []string) string {
 			return false
 		}
 		data, err := os.ReadFile(path)
-		return err == nil && bytes.Contains(data, []byte("github.com/claudio-silva/ai-tools"))
+		return err == nil && (bytes.Contains(data, []byte("github.com/claudio-silva/aitools")) ||
+			bytes.Contains(data, []byte("github.com/claudio-silva/"+legacyName)))
 	}
 	if found, err := exec.LookPath("aitools"); err == nil {
 		for _, link := range links {
@@ -1075,6 +1076,7 @@ func run(argv []string) (code int) {
 		return 0
 	}
 	trashArgs = argv
+	migrateDirs()
 	if len(argv) > 0 && argv[0] == "sync-peer" {
 		cmdSyncPeer(argv[1:])
 		return 0

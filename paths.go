@@ -81,15 +81,15 @@ func agyHome() string {
 }
 
 func stateFile() string {
-	return filepath.Join(stateRoot(), "ai-tools", "installs.json")
+	return filepath.Join(stateRoot(), "aitools", "installs.json")
 }
 
 func configFile() string {
-	return filepath.Join(stateRoot(), "ai-tools", "config.json")
+	return filepath.Join(stateRoot(), "aitools", "config.json")
 }
 
 func cacheRoot() string {
-	return filepath.Join(stateRoot(), "ai-tools", "repos")
+	return filepath.Join(stateRoot(), "aitools", "repos")
 }
 
 // platformPaths returns (skillsDir, platformHome) for a platform and scope.

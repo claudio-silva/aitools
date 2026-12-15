@@ -364,7 +364,7 @@ func (pl *planner) planMcps(m *bundleManifest, scope []string, data *stateData) 
 				trashPath(e.BinaryPath)
 				dropStash(e.Name)
 			}
-			if e.ServerDir != "" && isInside(resolve(e.ServerDir), resolve(filepath.Join(dataRoot(), "ai-tools", "mcp"))) &&
+			if e.ServerDir != "" && isInside(resolve(e.ServerDir), resolve(filepath.Join(dataRoot(), "aitools", "mcp"))) &&
 				present(e.ServerDir) && !serverDirStillNeeded(data, e.ServerDir, skip) {
 				trashPath(e.ServerDir)
 			}

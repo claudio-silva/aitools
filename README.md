@@ -53,12 +53,12 @@ Skills and MCP servers are installed *globally* (for your user, in the agent's h
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/claudio-silva/ai-tools/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/claudio-silva/aitools/main/install.sh | sh
 ```
 
-The script downloads the binary for your system from the [latest release](https://github.com/claudio-silva/ai-tools/releases/latest), verifies it against the release's `checksums.txt`, and runs `aitools setup`, which copies it to `~/bin` or `~/.local/bin` (whichever is on `PATH`). To pick a specific release, set `AITOOLS_VERSION=0.3.0` before `sh`.
+The script downloads the binary for your system from the [latest release](https://github.com/claudio-silva/aitools/releases/latest), verifies it against the release's `checksums.txt`, and runs `aitools setup`, which copies it to `~/bin` or `~/.local/bin` (whichever is on `PATH`). To pick a specific release, set `AITOOLS_VERSION=0.3.0` before `sh`.
 
-To install manually, download `aitools-<os>-<arch>` (for example `aitools-darwin-arm64` or `aitools-linux-amd64`) from the [releases page](https://github.com/claudio-silva/ai-tools/releases), then run:
+To install manually, download `aitools-<os>-<arch>` (for example `aitools-darwin-arm64` or `aitools-linux-amd64`) from the [releases page](https://github.com/claudio-silva/aitools/releases), then run:
 
 ```sh
 chmod +x aitools-darwin-arm64
@@ -277,7 +277,7 @@ Rules files follow the same ownership rules as tools: a rules file that already 
 
 ### State and trash
 
-`~/.local/state/ai-tools/` (or `$XDG_STATE_HOME/ai-tools/`) holds:
+`~/.local/state/aitools/` (or `$XDG_STATE_HOME/aitools/`) holds:
 
 - `installs.json`: the install records behind `installed`, `update`, `uninstall`, and `sync`
 - `rules.json`: the rules files that sync manages
@@ -285,7 +285,9 @@ Rules files follow the same ownership rules as tools: a rules file that already 
 - `repos/`: cached remote snapshots
 - `trash/`: the files the last run removed or rewrote
 
-`~/.local/share/ai-tools/` (or `$XDG_DATA_HOME/ai-tools/`) holds MCP server payloads (`mcp/`) and the per-system binaries of installed MCP servers (`binaries/`), which sync sends to machines with another operating system.
+`~/.local/share/aitools/` (or `$XDG_DATA_HOME/aitools/`) holds MCP server payloads (`mcp/`) and the per-system binaries of installed MCP servers (`binaries/`), which sync sends to machines with another operating system.
+
+Versions before 0.3.0 used another name for these directories; `aitools` moves them, and updates the paths that depend on them, the first time it runs.
 
 The trash keeps exactly one run: the first time a run removes or rewrites something, it empties the trash and stores the previous versions of what it changes, listed with their original paths in `trash/manifest.json`. To undo a run, copy the files back. A file that cannot be moved or copied into the trash is deleted, with a note.
 
@@ -298,8 +300,8 @@ macOS and Linux, on arm64 and amd64. OS-specific code is isolated in `os_darwin.
 Requirements: Go (see `go.mod` for the version) and `make`.
 
 ```sh
-git clone https://github.com/claudio-silva/ai-tools.git
-cd ai-tools
+git clone https://github.com/claudio-silva/aitools.git
+cd aitools
 make build      # ./aitools
 make test       # go test and go vet
 make dist       # release binaries and checksums in dist/

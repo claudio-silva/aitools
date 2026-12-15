@@ -1,4 +1,4 @@
-module github.com/claudio-silva/ai-tools
+module github.com/claudio-silva/aitools
 
 go 1.27
 

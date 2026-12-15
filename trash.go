@@ -39,7 +39,7 @@ var trashRun struct {
 var trashArgs []string
 
 func trashDir() string {
-	return filepath.Join(stateRoot(), "ai-tools", "trash")
+	return filepath.Join(stateRoot(), "aitools", "trash")
 }
 
 // beginTrash empties the previous run's trash the first time this run needs it.

@@ -98,7 +98,7 @@ type rulesState struct {
 }
 
 func rulesFile() string {
-	return filepath.Join(stateRoot(), "ai-tools", "rules.json")
+	return filepath.Join(stateRoot(), "aitools", "rules.json")
 }
 
 func loadRules() *rulesState {

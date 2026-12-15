@@ -106,7 +106,7 @@ func binaryDest(server *McpServer) string {
 
 // serverDir is the managed payload directory for file-shipping MCP servers.
 func serverDir(name string) string {
-	return filepath.Join(dataRoot(), "ai-tools", "mcp", name)
+	return filepath.Join(dataRoot(), "aitools", "mcp", name)
 }
 
 func collectPlaceholders(value any) []string {
@@ -1062,7 +1062,7 @@ func mcpCmdUninstall(args *cliArgs, cat *catalog, names []string, data *stateDat
 			}
 		}
 		if s.payload != "" {
-			managed := filepath.Join(dataRoot(), "ai-tools", "mcp")
+			managed := filepath.Join(dataRoot(), "aitools", "mcp")
 			switch {
 			case !isInside(resolve(s.payload), resolve(managed)) || resolve(s.payload) == resolve(managed):
 				fmt.Printf("  keep %s (outside the managed MCP directory — not ours)\n", display(s.payload))

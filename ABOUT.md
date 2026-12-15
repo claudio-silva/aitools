@@ -75,7 +75,7 @@ An MCP server is a directory whose `aitools.json` has a `settings` key — any d
 
 - `settings` (required) — the object written into each platform's MCP config under `mcpServers.<name>` (JSON) or `mcp_servers.<name>` (Codex and Grok TOML).
 - `platforms` (optional): a subset of `cursor`, `codex`, `claude-code`, `devin`, `agy`, `grok`. Omitted means all.
-- `files` (optional) — payload paths relative to the server directory, copied to `~/.local/share/ai-tools/mcp/<name>/`. Entries are strings or `{"from", "to"}` objects, where `to` may use `$SERVER_DIR` and `$HOME`.
+- `files` (optional) — payload paths relative to the server directory, copied to `~/.local/share/aitools/mcp/<name>/`. Entries are strings or `{"from", "to"}` objects, where `to` may use `$SERVER_DIR` and `$HOME`.
 - `message` (optional) — shown after install.
 - `binaries` (optional): which file is the server's binary on each operating system and CPU. Only needed when `aitools` cannot find the binaries by itself; see [Binaries](#binaries).
 
@@ -124,11 +124,11 @@ Common aliases are accepted: `macos`, `mac`, and `osx` for `darwin`; `x64` and `
 
 A key is `<os>/<arch>`, `<os>/*` for every CPU, or `*` for every system (a script, for example); the most specific one applies. Paths are relative to the server's directory and must stay inside the repository. The list is authoritative: `aitools` reports a system that is not listed, or a listed file that is missing, instead of looking elsewhere.
 
-**Asking.** When nothing above settles the binary, `install` and `update` show the executables found in the repository with the system each one is for, and ask which to use. The answer is saved in `~/.local/state/ai-tools/config.json` and used for later installs and updates, for as long as the file exists; sync copies it with the server. `--choose-binary` asks again, also when a binary was found automatically. Without a terminal, a server named on the command line is an error that lists the candidates, and `--all` skips it with a warning.
+**Asking.** When nothing above settles the binary, `install` and `update` show the executables found in the repository with the system each one is for, and ask which to use. The answer is saved in `~/.local/state/aitools/config.json` and used for later installs and updates, for as long as the file exists; sync copies it with the server. `--choose-binary` asks again, also when a binary was found automatically. Without a terminal, a server named on the command line is an error that lists the candidates, and `--all` skips it with a warning.
 
 **What happens with the binaries:**
 
-- **Install:** the binary for the running system is copied to the user's bin directory and made executable, even if the repository's file is not. All the binaries identified for the installed version are kept in `~/.local/share/ai-tools/binaries/<name>/`.
+- **Install:** the binary for the running system is copied to the user's bin directory and made executable, even if the repository's file is not. All the binaries identified for the installed version are kept in `~/.local/share/aitools/binaries/<name>/`.
 - **Sync:** a machine with another operating system or CPU receives the matching file from that copy, so it gets the same version as the source's install. The target also receives the other variants, so it can sync the server onward to a third system. When no file matches, sync leaves the server out with a note.
 
 ## The root aitools.json
@@ -198,14 +198,14 @@ MCP configs:
 | agy | `~/.gemini/config/mcp_config.json` | `.agents/mcp_config.json` |
 | grok | `$GROK_HOME/config.toml` | `.grok/config.toml` |
 
-`$CODEX_HOME` defaults to `~/.codex` and `$GROK_HOME` to `~/.grok`. Shipped binaries go to `~/bin` when it exists and is writable, else `~/.local/bin`. Multi-file MCP payloads (Python/JS trees, data files) go to the managed directory `~/.local/share/ai-tools/mcp/<name>/` — never into the user's bin directories — and `settings` reference it as `$SERVER_DIR`.
+`$CODEX_HOME` defaults to `~/.codex` and `$GROK_HOME` to `~/.grok`. Shipped binaries go to `~/bin` when it exists and is writable, else `~/.local/bin`. Multi-file MCP payloads (Python/JS trees, data files) go to the managed directory `~/.local/share/aitools/mcp/<name>/` — never into the user's bin directories — and `settings` reference it as `$SERVER_DIR`.
 
 ## Install semantics
 
-- `install` copies the skill's files and records the install in `~/.local/state/ai-tools/installs.json` (including which source repository it came from).
+- `install` copies the skill's files and records the install in `~/.local/state/aitools/installs.json` (including which source repository it came from).
 - A destination that already exists and wasn't installed by aitools is left alone — the install fails for that destination rather than overwriting foreign files.
 - Reinstalling replaces managed files and deletes files inside the skill directory that the repository no longer ships.
-- `uninstall` deletes recorded paths and the skill's `remove` paths, keeping paths still used by another recorded install. Deleted files are kept in `~/.local/state/ai-tools/trash` until the next run that changes something. Paths outside the platform tool directories are never removed, and a symlinked install aborts the operation.
+- `uninstall` deletes recorded paths and the skill's `remove` paths, keeping paths still used by another recorded install. Deleted files are kept in `~/.local/state/aitools/trash` until the next run that changes something. Paths outside the platform tool directories are never removed, and a symlinked install aborts the operation.
 - An MCP entry in a platform config that aitools didn't record is left in place. `uninstall` removes the recorded binary/payload copies when no other install needs them; for a foreign entry it only removes the config key — never files it didn't write. `install --force`/`uninstall --force` override the foreign-entry guards.
 - `update` reinstalls tools whose repository copy is newer — comparing the repository files' modification times against the installed copies.
 
