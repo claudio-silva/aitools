@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -27,6 +28,7 @@ func fakeAgents(t *testing.T, names ...string) {
 
 func TestAgyAndGrokPaths(t *testing.T) {
 	home := isolate(t)
+	fakeAgents(t, "grok")
 	cases := []struct{ platform, scope, skills, config string }{
 		{"agy", "global", ".gemini/config/skills", ".gemini/config/mcp_config.json"},
 		{"grok", "global", ".grok/skills", ".grok/config.toml"},
@@ -64,6 +66,7 @@ func TestGrokHomeAndCodexHome(t *testing.T) {
 
 func TestGrokMcpWritesToml(t *testing.T) {
 	home := isolate(t)
+	fakeAgents(t, "grok")
 	cfg := mcpConfigPath("grok", "global", "")
 	writeFile(t, cfg, "[cli]\nchannel = \"stable\"\n")
 	writeServer(cfg, "srv", map[string]any{"command": "/bin/srv", "env": map[string]any{"K": "v"}})
@@ -86,13 +89,18 @@ func TestAgyMcpWritesIntoEmptyFile(t *testing.T) {
 func TestAgentDetection(t *testing.T) {
 	home := isolate(t)
 	fakeAgents(t, "codex", "cursor-agent")
-	if !agentInstalled("codex") || !agentInstalled("cursor") || agentInstalled("grok") {
+	if !agentInstalled("codex") || !agentInstalled("grok") || !grokDesktop() || grokTerminal() {
 		t.Errorf("installed = %v", installedAgents())
 	}
-	// grok's own `agent` executable does not count as Cursor
 	fakeAgents(t, "agent")
-	if agentInstalled("cursor") {
-		t.Error("cursor detected through `agent`")
+	if agentInstalled("grok") {
+		t.Error("grok detected through `agent`")
+	}
+	// the terminal agent's installer adds cursor-agent as a link to itself
+	fakeAgents(t, "grok", "agent-host-2.0.21-macos-aarch64")
+	os.Symlink("agent-host-2.0.21-macos-aarch64", filepath.Join(os.Getenv("PATH"), "cursor-agent"))
+	if !grokTerminal() || grokDesktop() {
+		t.Error("the terminal agent's cursor-agent counts as the desktop app")
 	}
 	// executables outside PATH, in ~/.local/bin, are found
 	fakeAgents(t)
@@ -108,7 +116,7 @@ func TestDefaultPlatformsSkipAbsentNewAgents(t *testing.T) {
 	isolate(t)
 	fakeAgents(t, "grok")
 	got := strings.Join(defaultPlatforms(platformOrder), ",")
-	if got != "cursor,codex,claude-code,devin,grok" {
+	if got != "codex,claude-code,devin,grok" {
 		t.Errorf("defaults = %s", got)
 	}
 	// an explicit --platform still targets an absent agent

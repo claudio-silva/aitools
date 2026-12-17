@@ -27,7 +27,7 @@ func catalogFor(src *Source) *catalog {
 		return cat
 	}
 	root := src.root()
-	skills, mcps := discover(root, src.URL)
+	skills, mcps := discover(root, src.SubPath, src.URL)
 	if len(skills) == 0 && len(mcps) == 0 {
 		die("%s has no tools: no SKILL.md skills and no MCP servers (aitools.json)", src.URL)
 	}
@@ -47,6 +47,7 @@ func relIn(root, path string) string {
 type manifestEntry struct {
 	from, to  string   // to == "" for plain MCP paths, or a skill's default placement
 	platforms []string // skill files only; nil = every platform the skill supports
+	forCursor bool     // the manifest names cursor, and not grok
 }
 
 // manifest is a skill's optional aitools.json. Without one, the skill
@@ -157,6 +158,7 @@ func protectedPaths(target Target) map[string]bool {
 			filepath.Join(p, ".cursor"),
 			filepath.Join(p, ".cursor", "skills"),
 			filepath.Join(p, ".codex"),
+			filepath.Join(p, ".codex", "skills"),
 			filepath.Join(p, ".agents"),
 			filepath.Join(p, ".agents", "skills"),
 			filepath.Join(p, ".claude"),
@@ -332,6 +334,7 @@ func excluded(rel string, patterns []string) bool {
 
 // defaultFiles lists the files copied as-is into the skill directory: all of
 // it except junk, aitools.json, exclude matches, and files entries' sources.
+// Symbolic links to other files of the repository are copied as files.
 func defaultFiles(skill Skill, m manifest) []string {
 	placed := map[string]bool{}
 	for _, entry := range m.install {
@@ -341,25 +344,44 @@ func defaultFiles(skill Skill, m manifest) []string {
 		}
 	}
 	var out []string
-	filepath.WalkDir(skill.Path, func(p string, d os.DirEntry, err error) error {
+	var walk func(dir string, parents []string)
+	walk = func(dir string, parents []string) {
+		real := resolve(dir)
+		if contains(parents, real) {
+			return // a link back to a directory being copied
+		}
+		parents = append(parents[:len(parents):len(parents)], real)
+		entries, err := os.ReadDir(dir)
 		if err != nil {
-			return err
+			die("%s: cannot read %s: %v", skill.Name, display(dir), err)
 		}
-		if d.IsDir() {
-			if p != skill.Path && (skipDirNames[d.Name()] || strings.HasPrefix(d.Name(), ".")) {
-				return filepath.SkipDir
+		for _, e := range entries {
+			p := filepath.Join(dir, e.Name())
+			rel := relIn(skill.Path, p)
+			if ignoredFile(rel) || rel == manifestName || placed[p] || excluded(rel, m.exclude) {
+				continue
 			}
-			return nil
+			if e.Type()&os.ModeSymlink != 0 && !linkStaysInside(p, skill.Root) {
+				warnOnce("%s: skipping %s: the link is broken or leaves the repository", skill.Name, rel)
+				continue
+			}
+			if isDir(p) {
+				walk(p, parents)
+			} else if isFile(p) {
+				out = append(out, p)
+			}
 		}
-		rel, _ := filepath.Rel(skill.Path, p)
-		rel = filepath.ToSlash(rel)
-		if ignoredFile(rel) || rel == manifestName || placed[p] || excluded(rel, m.exclude) || !d.Type().IsRegular() {
-			return nil
-		}
-		out = append(out, p)
-		return nil
-	})
+	}
+	walk(skill.Path, nil)
 	return out
+}
+
+// linkStaysInside reports whether a symbolic link leads to a file or directory
+// of the repository, outside .git.
+func linkStaysInside(link, root string) bool {
+	target, err := filepath.EvalSymlinks(link)
+	return err == nil && isInside(target, resolve(root)) &&
+		!contains(strings.Split(relIn(resolve(root), target), "/"), ".git")
 }
 
 func expandInstall(skill Skill, m manifest, target Target) []filePair {
@@ -367,9 +389,9 @@ func expandInstall(skill Skill, m manifest, target Target) []filePair {
 	var pairs []filePair
 	seen := map[string]string{}
 
-	add := func(src, dest string) {
+	add := func(src, dest, within string) {
 		resolvedSrc := resolve(src)
-		if !isInside(resolvedSrc, resolve(skill.Path)) {
+		if !isInside(resolvedSrc, resolve(within)) {
 			die("%s: source escapes the skill directory (%s)", skill.Name, src)
 		}
 		resolvedDest := resolveAllowed(dest, target, skill.Name+" destination")
@@ -382,7 +404,10 @@ func expandInstall(skill Skill, m manifest, target Target) []filePair {
 
 	for _, file := range defaultFiles(skill, m) {
 		rel, _ := filepath.Rel(skill.Path, file)
-		add(file, filepath.Join(target.SkillDir, rel))
+		if rel == skill.File {
+			rel = "SKILL.md" // agents look for this exact name
+		}
+		add(file, filepath.Join(target.SkillDir, rel), skill.Root)
 	}
 	for _, entry := range m.install {
 		if entry.platforms != nil && !contains(entry.platforms, target.Platform) {
@@ -393,19 +418,19 @@ func expandInstall(skill Skill, m manifest, target Target) []filePair {
 		switch kind {
 		case "glob":
 			for _, file := range files {
-				add(file, filepath.Join(destText, filepath.Base(file)))
+				add(file, filepath.Join(destText, filepath.Base(file)), skill.Path)
 			}
 		case "dir":
 			for _, file := range files {
 				rel, _ := filepath.Rel(src, file)
-				add(file, filepath.Join(destText, rel))
+				add(file, filepath.Join(destText, rel), skill.Path)
 			}
 		default:
 			dest := destText
 			if strings.HasSuffix(destText, "/") || isDir(destText) {
 				dest = filepath.Join(destText, filepath.Base(src))
 			}
-			add(src, dest)
+			add(src, dest, skill.Path)
 		}
 	}
 
@@ -557,55 +582,6 @@ func installedContentMtime(skill Skill, target Target) (time.Time, bool) {
 	return latest, !latest.IsZero()
 }
 
-func repoIsNewer(skill Skill, target Target) bool {
-	if !isFile(filepath.Join(target.SkillDir, "SKILL.md")) {
-		return false
-	}
-	for _, p := range expandInstall(skill, skill.Manifest, target) {
-		st, err := os.Stat(p.dest)
-		srcSt, srcErr := os.Stat(p.src)
-		if err != nil || !st.Mode().IsRegular() || (srcErr == nil && srcSt.ModTime().After(st.ModTime())) {
-			return true
-		}
-	}
-	return false
-}
-
-func parseFrontmatter(path string) map[string]string {
-	text := readFile(path)
-	meta := map[string]string{}
-	if !strings.HasPrefix(text, "---\n") {
-		return meta
-	}
-	end := strings.Index(text[3:], "\n---")
-	if end == -1 {
-		return meta
-	}
-	current := ""
-	for _, line := range strings.Split(text[4:3+end], "\n") {
-		if current != "" && (strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t")) {
-			extra := strings.TrimSpace(line)
-			if extra != "" {
-				meta[current] = strings.TrimSpace(meta[current] + " " + extra)
-			}
-			continue
-		}
-		idx := strings.Index(line, ":")
-		if idx == -1 {
-			current = ""
-			continue
-		}
-		key := strings.TrimSpace(line[:idx])
-		value := strings.TrimSpace(line[idx+1:])
-		if len(value) >= 2 && value[0] == value[len(value)-1] && (value[0] == '"' || value[0] == '\'') {
-			value = value[1 : len(value)-1]
-		}
-		meta[key] = value
-		current = key
-	}
-	return meta
-}
-
 func planInstall(skill Skill, target Target, data *stateData, skipKeys map[entryKey]bool, replace, force bool) *Plan {
 	m := skill.Manifest
 	if isSymlink(target.SkillDir) {
@@ -613,11 +589,12 @@ func planInstall(skill Skill, target Target, data *stateData, skipKeys map[entry
 	}
 	key := target.key(skill.Name)
 	current := findEntry(data.Installs, key, "skill")
-	foreign := present(target.SkillDir) && current == nil
+	foreign := present(target.SkillDir) && !skillDirRecorded(data, target.SkillDir)
 	if foreign && !replace && !force {
 		die("%s already exists and was not installed by this tool. Move it aside, then install again.", display(target.SkillDir))
 	}
-	if current != nil && resolve(current.SkillDir) != resolve(target.SkillDir) {
+	if pl := (places{"skill", target.Scope, target.Project}); current != nil && resolve(current.SkillDir) != resolve(target.SkillDir) &&
+		!pl.reads(target.Platform, current.place()) && !hasPlace(pl.homes(target.Platform), current.place()) {
 		die("recorded install path for %s does not match %s", skill.Name, display(target.SkillDir))
 	}
 
@@ -694,6 +671,16 @@ func planInstall(skill Skill, target Target, data *stateData, skipKeys map[entry
 		}
 	}
 	return plan
+}
+
+// skillDirRecorded reports whether some install record owns this directory.
+func skillDirRecorded(data *stateData, path string) bool {
+	for _, e := range append(data.Installs[:len(data.Installs):len(data.Installs)], data.cursorCopies...) {
+		if e.kind() == "skill" && e.SkillDir != "" && resolve(e.SkillDir) == resolve(path) {
+			return true
+		}
+	}
+	return false
 }
 
 func planUninstall(skillName string, target Target, m *manifest, data *stateData, skipKeys map[entryKey]bool, force bool) *Plan {
@@ -831,6 +818,9 @@ func skillCmdInstall(args *cliArgs, cat *catalog, names []string, data *stateDat
 	var chosen []choice
 	if args.all {
 		for _, skill := range cat.skills {
+			if skill.Internal {
+				continue
+			}
 			if platforms := platformsForSkill(skill, platformFilter, false); len(platforms) > 0 {
 				chosen = append(chosen, choice{skill, platforms})
 			}
@@ -858,15 +848,47 @@ func skillCmdInstall(args *cliArgs, cat *catalog, names []string, data *stateDat
 		skill  Skill
 		target Target
 	}
+	type leftover struct {
+		places
+		skill     Skill
+		platform  string
+		old       string // the folder it was installed in before
+		platforms []string
+	}
+	var leftovers []leftover
 	for _, c := range chosen {
 		for _, scope := range scopes {
+			pl := places{"skill", scope, project}
+			dirs := pl.choose(data, c.skill.Name, c.platforms)
 			for _, platform := range c.platforms {
-				target := makeTarget(platform, scope, project, c.skill.Name)
+				target := makeTarget(platform, scope, project, c.skill.Name).at(dirs[platform])
 				targets = append(targets, struct {
 					skill  Skill
 					target Target
 				}{c.skill, target})
 				skipKeys[target.key(c.skill.Name)] = true
+				old := ""
+				if e := pl.entry(data, c.skill.Name, platform); e != nil {
+					old = pl.current(data, c.skill.Name, platform)
+				}
+				leftovers = append(leftovers, leftover{pl, c.skill, platform, old, c.platforms})
+			}
+			// Codex lists a skill it finds in two folders twice, so its own
+			// install joins another agent's in a folder it also reads.
+			if e := pl.entry(data, c.skill.Name, "codex"); e != nil && !contains(c.platforms, "codex") {
+				for _, home := range pl.homes("codex") {
+					for _, dir := range dirs {
+						if samePlace(home, dir) && !samePlace(e.place(), dir) {
+							target := makeTarget("codex", scope, project, c.skill.Name).at(home)
+							targets = append(targets, struct {
+								skill  Skill
+								target Target
+							}{c.skill, target})
+							skipKeys[target.key(c.skill.Name)] = true
+							leftovers = append(leftovers, leftover{pl, c.skill, "codex", pl.current(data, c.skill.Name, "codex"), append([]string{"codex"}, c.platforms...)})
+						}
+					}
+				}
 			}
 		}
 	}
@@ -889,6 +911,24 @@ func skillCmdInstall(args *cliArgs, cat *catalog, names []string, data *stateDat
 			saveState(data)
 		}
 	}
+	for _, l := range leftovers {
+		var old []string
+		if l.old != "" {
+			old = []string{l.old}
+		}
+		l.retire(data, l.skill.Name, l.platform, old, l.skill.Platforms, l.platforms, args.dryRun)
+	}
+	var also spread
+	for _, plan := range plans {
+		var installed []string
+		for _, t := range targets {
+			if t.skill.Name == plan.Skill.Name {
+				installed = append(installed, t.target.Platform)
+			}
+		}
+		also.installed(places{"skill", plan.Target.Scope, plan.Target.Project}, data, plan.Skill.Name, plan.Target.SkillsDir, installed)
+	}
+	also.print()
 }
 
 func skillCmdUninstall(args *cliArgs, cat *catalog, names []string, data *stateData, allowEmpty bool) {
@@ -926,7 +966,7 @@ func skillCmdUninstall(args *cliArgs, cat *catalog, names []string, data *stateD
 				loaded := skill.Manifest
 				m = &loaded
 			}
-			target := makeTarget(e.Platform, e.Scope, map[bool]string{true: project, false: ""}[e.Scope == "local"], e.Skill)
+			target := installedTarget(data, e.Platform, e.Scope, map[bool]string{true: project, false: ""}[e.Scope == "local"], e.Skill)
 			if resolve(e.SkillDir) != resolve(target.SkillDir) {
 				fmt.Printf("skipping %s → %s (%s): recorded at %s\n", e.Skill, e.Platform, e.Scope, e.SkillDir)
 				continue
@@ -940,30 +980,33 @@ func skillCmdUninstall(args *cliArgs, cat *catalog, names []string, data *stateD
 		for _, name := range names {
 			skill, inRepo := byName[name]
 			platforms := platformOrder
-			if inRepo {
-				platforms = platformsForSkill(skill, platformFilter, true)
-			} else if platformFilter != nil {
+			if platformFilter != nil {
 				platforms = platformFilter
+				if inRepo {
+					platforms = platformsForSkill(skill, platformFilter, true)
+				}
 			}
 			var m *manifest
 			if inRepo {
 				loaded := skill.Manifest
 				m = &loaded
 			}
-			matched := false
+			matched, explained := false, false
 			for _, scope := range scopes {
 				for _, platform := range platforms {
-					target := makeTarget(platform, scope, project, name)
+					target := installedTarget(data, platform, scope, project, name)
 					if findEntry(data.Installs, target.key(name), "skill") != nil {
 						selected = append(selected, selection{name, target, m})
 						matched = true
 					} else if args.force && present(target.SkillDir) {
 						selected = append(selected, selection{name, target, m})
 						matched = true
+					} else if platformFilter != nil && (places{"skill", scope, project}).explainAbsent(data, name, platform) {
+						explained = true
 					}
 				}
 			}
-			if !matched {
+			if !matched && !explained {
 				fmt.Printf("%s is not installed for %s (%s)\n", name, strings.Join(platforms, ", "), strings.Join(scopes, " and "))
 			}
 		}
@@ -980,6 +1023,30 @@ func skillCmdUninstall(args *cliArgs, cat *catalog, names []string, data *stateD
 	for _, s := range selected {
 		skipKeys[s.target.key(s.name)] = true
 	}
+	var tools []leavingTool
+	for _, s := range selected {
+		if findEntry(data.Installs, s.target.key(s.name), "skill") == nil && isSymlink(s.target.SkillDir) {
+			continue // planUninstall refuses it
+		}
+		var supported []string
+		if skill, ok := byName[s.name]; ok {
+			supported = skill.Platforms
+		}
+		tools = addLeaving(tools, data, places{"skill", s.target.Scope, s.target.Project}, s.name, s.target.Platform, s.target.SkillsDir, platformFilter, supported)
+	}
+	removals := planRemovals(data, tools)
+	confirmLosses(removals, args)
+	if args.dryRun && len(selected) > 0 {
+		fmt.Println("dry-run: no files will be changed")
+	}
+	for _, s := range selected {
+		if isSymlink(s.target.SkillDir) {
+			die("%s is a symlink; refusing to remove it. Remove the link manually.", displayLink(s.target.SkillDir))
+		}
+	}
+	for _, r := range removals {
+		r.keep(data, args.dryRun)
+	}
 	var plans []*Plan
 	for _, s := range selected {
 		if plan := planUninstall(s.name, s.target, s.manifest, data, skipKeys, args.force); plan != nil {
@@ -987,9 +1054,6 @@ func skillCmdUninstall(args *cliArgs, cat *catalog, names []string, data *stateD
 		}
 	}
 
-	if args.dryRun && len(plans) > 0 {
-		fmt.Println("dry-run: no files will be changed")
-	}
 	for _, plan := range plans {
 		verb := "uninstalled"
 		if args.dryRun {
@@ -997,14 +1061,15 @@ func skillCmdUninstall(args *cliArgs, cat *catalog, names []string, data *stateD
 		}
 		printPlan(fmt.Sprintf("%s %s → %s (%s)", verb, plan.Skill.Name, plan.Target.Platform, plan.Target.Scope), plan)
 		applyPlan(plan, args.dryRun)
+		dropInstall(data, plan.Skill.Name, plan.Target, "skill")
 		if !args.dryRun {
-			dropInstall(data, plan.Skill.Name, plan.Target, "skill")
 			for _, platform := range dropOrphanedShares(data, resolve(plan.Target.SkillDir)) {
 				fmt.Printf("  dropped the %s record for %s: its agent is not installed and its directory is gone\n", platform, plan.Skill.Name)
 			}
 			saveState(data)
 		}
 	}
+	finishRemovals(data, removals, args.dryRun)
 }
 
 func skillCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData, allowEmpty bool) bool {
@@ -1031,6 +1096,7 @@ func skillCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData
 	var outdated, current []struct {
 		skill  Skill
 		target Target
+		dir    string // the folder to install to, when it is another one
 	}
 	installedNames := map[string]bool{}
 	for _, skill := range chosen {
@@ -1039,8 +1105,17 @@ func skillCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData
 			continue
 		}
 		for _, scope := range scopes {
+			pl := places{"skill", scope, project}
 			for _, platform := range platforms {
-				target := makeTarget(platform, scope, project, skill.Name)
+				target := installedTarget(data, platform, scope, project, skill.Name)
+				dir := target.SkillsDir
+				if !pl.settled(platform, dir) {
+					// stay where it is if something else has its name there
+					if better := pl.best(platform, platforms); args.force || pl.free(better, skill.Name) {
+						dir = better
+					}
+				}
+				moving := !samePlace(dir, target.SkillsDir) || len(data.cursorCopiesOf("skill", target.key(skill.Name))) > 0
 				// A recorded install whose files were deleted outside aitools
 				// is restored.
 				missing := !isFile(filepath.Join(target.SkillDir, "SKILL.md"))
@@ -1048,16 +1123,18 @@ func skillCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData
 					continue
 				}
 				installedNames[skill.Name] = true
-				if missing || repoIsNewer(skill, target) {
+				if missing || moving || skillIsNewer(skill, target, findEntry(data.Installs, target.key(skill.Name), "skill")) {
 					outdated = append(outdated, struct {
 						skill  Skill
 						target Target
-					}{skill, target})
+						dir    string
+					}{skill, target, dir})
 				} else if len(names) > 0 {
 					current = append(current, struct {
 						skill  Skill
 						target Target
-					}{skill, target})
+						dir    string
+					}{skill, target, dir})
 				}
 			}
 		}
@@ -1093,6 +1170,19 @@ func skillCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData
 		}
 		fmt.Printf("%s %s → %s (%s)\n", verb, skill.Name, target.Platform, target.Scope)
 		entry := findEntry(data.Installs, key, "skill")
+		if !samePlace(o.dir, target.SkillsDir) {
+			// install to the new folder before the old one goes, so that
+			// retire can still copy the tool for other agents
+			moved := planInstall(skill, target.at(o.dir), data, map[entryKey]bool{key: true}, false, args.force)
+			printPlan(fmt.Sprintf("  moving from %s to %s", display(target.SkillsDir), display(o.dir)), moved)
+			if !args.dryRun {
+				applyPlan(moved, false)
+				recordSkillInstall(data, moved)
+				saveState(data)
+			}
+			places{"skill", target.Scope, target.Project}.retire(data, skill.Name, target.Platform, []string{target.SkillsDir}, skill.Platforms, []string{target.Platform}, args.dryRun)
+			continue
+		}
 		if entry != nil {
 			removal := planUninstall(skill.Name, target, &m, data, map[entryKey]bool{key: true}, false)
 			if removal != nil {
@@ -1129,6 +1219,7 @@ func skillCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData
 			recordSkillInstall(data, fresh)
 			saveState(data)
 		}
+		places{"skill", target.Scope, target.Project}.retire(data, skill.Name, target.Platform, nil, skill.Platforms, []string{target.Platform}, args.dryRun)
 	}
 	return true
 }
@@ -1142,7 +1233,7 @@ func skillInstallStatus(skill Skill, data *stateData) [][3]string {
 			if scope == "local" {
 				p = project
 			}
-			target := makeTarget(platform, scope, p, skill.Name)
+			target := installedTarget(data, platform, scope, p, skill.Name)
 			if !isFile(filepath.Join(target.SkillDir, "SKILL.md")) {
 				continue
 			}
@@ -1150,7 +1241,7 @@ func skillInstallStatus(skill Skill, data *stateData) [][3]string {
 			mark := "◎"
 			if entry != nil {
 				mark = "◉"
-				if repoIsNewer(skill, target) {
+				if skillIsNewer(skill, target, findEntry(data.Installs, target.key(skill.Name), "skill")) {
 					mark = "▲"
 				}
 			}
@@ -1162,7 +1253,7 @@ func skillInstallStatus(skill Skill, data *stateData) [][3]string {
 
 func skillCmdAbout(args *cliArgs, cat *catalog, name string, data *stateData) {
 	skill := skillsByName(cat.skills)[name]
-	meta := parseFrontmatter(filepath.Join(skill.Path, "SKILL.md"))
+	meta := parseFrontmatter(filepath.Join(skill.Path, skill.File)).fields
 	version := formatVersion(repoMtime(skill))
 	title := skill.Name
 	if meta["name"] != "" {
@@ -1220,6 +1311,7 @@ func collectInstalledSkills(args *cliArgs, cat *catalog, names []string, data *s
 			skillsDir, _ := platformPaths(platform, scope, scopeProject)
 			group := installedGroup{Scope: scope, Platform: platform, Location: skillsDir}
 			groups = append(groups, group)
+			pl := places{"skill", scope, scopeProject}
 			onDisk := scanSkillNames(skillsDir)
 			var recorded []installEntry
 			for i := range data.Installs {
@@ -1230,8 +1322,13 @@ func collectInstalledSkills(args *cliArgs, cat *catalog, names []string, data *s
 				if scope == "local" && e.Project != resolve(project) && e.Project != project {
 					continue
 				}
-				if filepath.Dir(resolve(e.SkillDir)) != resolve(skillsDir) {
-					continue
+				if !samePlace(e.place(), skillsDir) {
+					if !samePlace(pl.current(data, e.Skill, platform), e.place()) {
+						continue
+					}
+					if pl.holds(e.place(), e.Skill) {
+						onDisk = append(onDisk, e.Skill)
+					}
 				}
 				recorded = append(recorded, *e)
 			}
@@ -1256,7 +1353,9 @@ func collectInstalledSkills(args *cliArgs, cat *catalog, names []string, data *s
 				}
 				names2 = filtered
 			}
+			elsewhere := pl.elsewhere(platform, skillsDir, names2, nameFilter)
 			if len(names2) == 0 {
+				groups[len(groups)-1].Rows = elsewhere
 				continue
 			}
 			recordedByName := map[string]installEntry{}
@@ -1270,10 +1369,13 @@ func collectInstalledSkills(args *cliArgs, cat *catalog, names []string, data *s
 			for _, name := range names2 {
 				entry, hasEntry := recordedByName[name]
 				repoSkill, inRepo := repoSkills[name]
-				target := makeTarget(platform, scope, scopeProject, name)
-				newer := hasEntry && inRepo && repoIsNewer(repoSkill, target)
+				target := installedTarget(data, platform, scope, scopeProject, name)
+				newer := hasEntry && inRepo && skillIsNewer(repoSkill, target, findEntry(data.Installs, target.key(name), "skill"))
 				var notes []string
 				if hasEntry {
+					if !samePlace(target.SkillsDir, skillsDir) {
+						notes = append(notes, "in "+display(target.SkillsDir))
+					}
 					if !onDiskSet[name] {
 						notes = append(notes, "missing on disk; update restores it")
 					}
@@ -1315,7 +1417,7 @@ func collectInstalledSkills(args *cliArgs, cat *catalog, names []string, data *s
 					if newer && inRepo {
 						repoVersion := formatVersion(repoMtime(repoSkill))
 						if version != "" {
-							version = version + " < " + repoVersion
+							version = laterVersion(version, repoVersion)
 						} else {
 							version = " - " + repoVersion
 						}
@@ -1327,6 +1429,7 @@ func collectInstalledSkills(args *cliArgs, cat *catalog, names []string, data *s
 				}
 				group.Rows = append(group.Rows, fmt.Sprintf("%s %s%s%s", mark, name, version, suffix))
 			}
+			group.Rows = append(group.Rows, elsewhere...)
 			groups[len(groups)-1] = group
 		}
 	}

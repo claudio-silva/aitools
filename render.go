@@ -24,6 +24,15 @@ func colorEnabled() bool {
 	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
+// laterVersion shows an install's version with the repository's. The latter can
+// be equal or lower when an update only removes files or goes back in time.
+func laterVersion(installed, repo string) string {
+	if strings.TrimPrefix(installed, " - ") >= repo {
+		return installed
+	}
+	return installed + " < " + repo
+}
+
 func formatVersion(mtime time.Time) string {
 	return mtime.Format("v0601021504")
 }

@@ -19,11 +19,14 @@ type installEntry struct {
 	BinaryPath    string   `json:"binaryPath,omitempty"`
 	ServerDir     string   `json:"serverDir,omitempty"`
 	Source        string   `json:"source,omitempty"`
+	Fingerprint   string   `json:"fingerprint,omitempty"` // see fingerprint.go
 }
 
 type stateData struct {
 	Version  int            `json:"version"`
 	Installs []installEntry `json:"installs"`
+	// cursorCopies are copies made for Cursor of tools Grok also has.
+	cursorCopies []installEntry
 }
 
 func loadState() *stateData {
@@ -48,7 +51,9 @@ func loadState() *stateData {
 	if !ok {
 		die("%s: unrecognized install record", path)
 	}
-	return &stateData{Version: 1, Installs: installs}
+	data := &stateData{Version: 1, Installs: installs}
+	adoptCursorInstalls(data)
+	return data
 }
 
 func saveState(data *stateData) {
@@ -60,7 +65,9 @@ func saveState(data *stateData) {
 			data.Installs[i].Project = ""
 		}
 	}
-	raw, err := json.MarshalIndent(data, "", "  ")
+	stored := *data
+	stored.Installs = append(data.Installs[:len(data.Installs):len(data.Installs)], data.cursorCopies...)
+	raw, err := json.MarshalIndent(stored, "", "  ")
 	if err != nil {
 		die("cannot encode install record: %v", err)
 	}
@@ -181,6 +188,7 @@ func recordSkillInstall(data *stateData, plan *Plan) {
 		SkillDir:      resolve(plan.Target.SkillDir),
 		ExternalFiles: plan.ExternalFiles,
 		Source:        plan.Skill.Source,
+		Fingerprint:   skillFingerprint(plan.Skill, plan.Target),
 	})
 }
 
@@ -192,6 +200,8 @@ type toolConfig struct {
 	Binaries map[string]map[string]string `json:"binaries,omitempty"`
 	// SyncAliases are the hosts and options saved with sync --save-alias.
 	SyncAliases map[string]syncAlias `json:"syncAliases,omitempty"`
+	// RulesFile is the central file of the rules command.
+	RulesFile string `json:"rulesFile,omitempty"`
 }
 
 func loadConfig() toolConfig {

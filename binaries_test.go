@@ -59,7 +59,7 @@ func binaryRepo(t *testing.T, manifest string, files map[string]string) (string,
 
 func discoverServer(t *testing.T, root string) *McpServer {
 	t.Helper()
-	_, mcps := discover(root, root)
+	_, mcps := discover(root, "", root)
 	if len(mcps) != 1 {
 		t.Fatalf("mcps = %+v", mcps)
 	}
@@ -286,6 +286,7 @@ func TestSyncRejectsUnsafeChoices(t *testing.T) {
 		{"https://github.com/o/r", "srv", "linux", "x"},
 		{"https://github.com/o/r", "../srv", "linux/amd64", "x"},
 		{"/home/x", "srv", "linux/amd64", "x"},
+		{"ext::sh -c x", "srv", "linux/amd64", "x"},
 	} {
 		src.use()
 		m := buildExport(syncSelection{Kinds: []string{"mcp"}, Target: runtimeInfo{OS: runtime.GOOS, Arch: runtime.GOARCH, Agents: dst.agents}})
@@ -307,8 +308,8 @@ func TestUnknownManifestFieldsWarn(t *testing.T) {
 	writeFile(t, filepath.Join(root, "skills", "s", manifestName),
 		`{"install": [], "platforms": ["vim", "cursor"], "files": [{"from": "SKILL.md", "mode": 1, "platforms": ["vim"], "to": "$HOME/x"}]}`)
 	writeFile(t, filepath.Join(root, "srv", manifestName), `{"settings": {"command": "x"}, "platforms": ["vim"], "future": {}}`)
-	skills, mcps := discover(root, root)
-	if len(skills) != 1 || strings.Join(skills[0].Platforms, ",") != "cursor" {
+	skills, mcps := discover(root, "", root)
+	if len(skills) != 1 || strings.Join(skills[0].Platforms, ",") != "grok" {
 		t.Fatalf("skills = %+v", skills)
 	}
 	// only unknown platforms means none, not all
@@ -326,7 +327,7 @@ func TestManifestVersion(t *testing.T) {
 		writeFile(t, filepath.Join(root, manifestName), `{"aitoolsVersion": `+v+`}`)
 		writeFile(t, filepath.Join(root, "skills", "s", "SKILL.md"), skillMD("s"))
 		return func() {
-			if skills, _ := discover(root, root); len(skills) != 1 {
+			if skills, _ := discover(root, "", root); len(skills) != 1 {
 				t.Errorf("%s: skills = %v", v, skills)
 			}
 		}

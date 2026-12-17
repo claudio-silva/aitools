@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	pathpkg "path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -20,14 +21,17 @@ import (
 )
 
 // Source is a repository aitools reads tools from: a local directory or a
-// remote repo on a known host.
+// remote repository.
 type Source struct {
 	Raw       string // as typed by the user
 	Kind      string // "local" or "remote"
-	URL       string // normalized: abs path (local) or https://host/path (remote)
-	Host      string // github | gitlab | bitbucket (remote only)
-	RepoPath  string // owner/repo (or group/sub/repo on gitlab)
+	URL       string // normalized; parseSource(URL) gives the same source
+	Host      string // github | gitlab | bitbucket, or git for any other host (remote only)
+	RepoPath  string // owner/repo (or group/sub/repo)
 	LocalPath string // local only
+	Ref       string // branch, tag, or commit; "" for the default branch
+	SubPath   string // directory searched for tools; "" for the whole repository
+	Address   string // the repository alone: https://host/path, or what git is given
 }
 
 type sourceMeta struct {
@@ -38,13 +42,22 @@ type sourceMeta struct {
 }
 
 var hostPrefixes = map[string]string{
-	"@gh/": "https://github.com/",
-	"@bb/": "https://bitbucket.org/",
-	"@gl/": "https://gitlab.com/",
+	"@gh/":    "https://github.com/",
+	"@bb/":    "https://bitbucket.org/",
+	"@gl/":    "https://gitlab.com/",
+	"github:": "https://github.com/",
+	"gitlab:": "https://gitlab.com/",
 }
 
-var scpLike = regexp.MustCompile(`^git@([^:]+):(.+)$`)
-var shorthand = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_./-]*$`)
+var knownHosts = map[string]string{
+	"github.com": "github", "gitlab.com": "gitlab", "bitbucket.org": "bitbucket",
+}
+
+var (
+	scpLike   = regexp.MustCompile(`^([A-Za-z0-9_][A-Za-z0-9_.-]*)@([^:/\s]+):([^\s]+)$`)
+	shorthand = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_./-]*(#\S*)?$`)
+	refName   = regexp.MustCompile(`^[^-\s~^:?*\[\\][^\s~^:?*\[\\]*$`)
+)
 
 // looksLikeSource reports whether a positional argument is a repo source
 // rather than a tool name.
@@ -74,77 +87,165 @@ func looksLikeSource(arg string, bareDir bool) bool {
 	return false
 }
 
-// parseSource normalizes a source argument into a Source.
+// parseSource normalizes a source argument into a Source. A remote address may
+// end in #ref, or #ref:directory to use only that directory.
 func parseSource(arg string) *Source {
 	src := &Source{Raw: arg}
+	if strings.HasPrefix(arg, "/") || strings.HasPrefix(arg, "~") || strings.HasPrefix(arg, ".") {
+		return localSource(src)
+	}
+	address, fragment, _ := strings.Cut(arg, "#")
+	src.Ref, src.SubPath, _ = strings.Cut(fragment, ":")
 	for prefix, base := range hostPrefixes {
-		if strings.HasPrefix(arg, prefix) {
-			return remoteSource(src, base+strings.TrimPrefix(arg, prefix))
+		if strings.HasPrefix(address, prefix) {
+			return webSource(src, base+strings.TrimPrefix(address, prefix), true)
 		}
 	}
-	if m := scpLike.FindStringSubmatch(arg); m != nil {
-		return remoteSource(src, "https://"+m[1]+"/"+m[2])
-	}
-	if strings.HasPrefix(arg, "ssh://") {
-		if u, err := url.Parse(arg); err == nil && u.Host != "" {
-			return remoteSource(src, "https://"+u.Host+strings.TrimSuffix(u.Path, ".git"))
+	if m := scpLike.FindStringSubmatch(address); m != nil {
+		if m[1] == "git" && knownHosts[strings.ToLower(m[2])] != "" {
+			return webSource(src, "https://"+m[2]+"/"+strings.TrimPrefix(m[3], "/"), false)
 		}
-		die("%s: unsupported repo URL", arg)
+		return gitSource(src, address, m[3])
 	}
-	if strings.HasPrefix(arg, "http://") || strings.HasPrefix(arg, "https://") {
-		return remoteSource(src, arg)
+	if strings.HasPrefix(address, "ssh://") {
+		u, err := url.Parse(address)
+		if err != nil || u.Hostname() == "" || strings.Trim(u.Path, "/") == "" {
+			die("%s: cannot parse repo URL", arg)
+		}
+		if knownHosts[strings.ToLower(u.Hostname())] != "" && (u.Port() == "" || u.Port() == "22") &&
+			(u.User == nil || u.User.Username() == "git") {
+			return webSource(src, "https://"+u.Hostname()+u.EscapedPath(), false)
+		}
+		return gitSource(src, address, u.Path)
 	}
-	if strings.HasPrefix(arg, "/") || strings.HasPrefix(arg, "~") ||
-		strings.HasPrefix(arg, ".") || isDir(arg) {
-		path := resolve(arg)
-		src.Kind = "local"
-		src.LocalPath = path
-		src.URL = path
-		return src
+	if strings.HasPrefix(address, "http://") || strings.HasPrefix(address, "https://") {
+		return webSource(src, address, false)
+	}
+	if isDir(arg) {
+		return localSource(src)
 	}
 	if shorthand.MatchString(arg) {
-		return remoteSource(src, "https://github.com/"+arg)
+		return webSource(src, "https://github.com/"+address, true)
 	}
 	die("%s is not a repo source (expected a path, URL, or @gh/@bb/@gl prefix)", arg)
 	return nil
 }
 
-func remoteSource(src *Source, rawURL string) *Source {
+func localSource(src *Source) *Source {
+	src.Kind = "local"
+	src.LocalPath = resolve(src.Raw)
+	src.URL = src.LocalPath
+	return src
+}
+
+// webSource reads an http(s) address, which may be that of a web page:
+// /tree/<ref>/<directory> selects a ref and directory, and any other page
+// stands for its repository. In the short forms (owner/repo/directory), what
+// follows the repository is a directory.
+func webSource(src *Source, rawURL string, short bool) *Source {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Host == "" {
 		die("%s: cannot parse repo URL", src.Raw)
 	}
-	host := strings.ToLower(u.Host)
-	path := strings.Trim(strings.TrimSuffix(u.Path, ".git"), "/")
-	parts := strings.Split(path, "/")
-	var known string
-	switch host {
-	case "github.com":
-		known = "github"
-	case "gitlab.com":
-		known = "gitlab"
-	case "bitbucket.org":
-		known = "bitbucket"
-	default:
-		die("%s: unsupported host %s (github.com, gitlab.com, bitbucket.org, or a local path)", src.Raw, u.Host)
+	host := strings.TrimPrefix(strings.ToLower(u.Host), "www.")
+	known := knownHosts[host]
+	var parts []string
+	for _, p := range strings.Split(u.EscapedPath(), "/") {
+		if text, err := url.PathUnescape(p); err == nil && p != "" {
+			parts = append(parts, text)
+		}
 	}
-	if len(parts) < 2 {
+	// split the repository from the page
+	var page []string
+	switch known {
+	case "github", "bitbucket":
+		if len(parts) > 2 {
+			parts, page = parts[:2], parts[2:]
+		}
+	default: // GitLab, whose groups nest, also on other hosts
+		for i, p := range parts {
+			if p == "-" {
+				parts, page = parts[:i], parts[i+1:]
+				break
+			}
+		}
+	}
+	if len(parts) < 2 && (known != "" || len(parts) == 0) {
 		die("%s: expected an owner/repo URL", src.Raw)
 	}
-	// github/bitbucket repos are owner/repo; gitlab allows nested groups.
-	if known != "gitlab" && len(parts) != 2 {
-		die("%s: expected an owner/repo URL", src.Raw)
+	marker := map[string]string{"bitbucket": "src"}[known]
+	if marker == "" {
+		marker = "tree"
 	}
-	src.Kind = "remote"
+	switch {
+	case short && len(page) > 0 && src.SubPath == "":
+		src.SubPath = strings.Join(page, "/")
+	case len(page) > 1 && page[0] == marker && src.Ref == "" && src.SubPath == "":
+		src.Ref, src.SubPath = page[1], strings.Join(page[2:], "/")
+	}
+	path := strings.Join(parts, "/")
+	if known == "" {
+		if _, secret := u.User.Password(); secret {
+			die("the address contains a password, which aitools would save; let a Git credential helper provide it instead")
+		}
+		clean := url.URL{Scheme: u.Scheme, User: u.User, Host: strings.ToLower(u.Host), Path: "/" + path}
+		return gitSource(src, clean.String(), path)
+	}
 	src.Host = known
-	src.RepoPath = path
-	src.URL = "https://" + host + "/" + path
-	return src
+	src.RepoPath = strings.TrimSuffix(path, ".git")
+	src.Address = "https://" + host + "/" + src.RepoPath
+	return src.finish()
 }
 
+func gitSource(src *Source, address, path string) *Source {
+	src.Host = "git"
+	src.RepoPath = strings.Trim(strings.TrimSuffix(strings.TrimSuffix(path, "/"), ".git"), "/")
+	src.Address = strings.TrimSuffix(address, "/")
+	return src.finish()
+}
+
+// finish checks the ref and directory, and builds the normalized URL.
+func (s *Source) finish() *Source {
+	s.Kind = "remote"
+	if s.Ref != "" && (!refName.MatchString(s.Ref) || strings.Contains(s.Ref, "..")) {
+		die("%s: invalid branch, tag, or commit %q", s.Raw, s.Ref)
+	}
+	if s.SubPath != "" {
+		if contains(strings.Split(s.SubPath, "/"), "..") || strings.Contains(s.SubPath, `\`) {
+			die("%s: the directory must be inside the repository", s.Raw)
+		}
+		s.SubPath = strings.Trim(pathpkg.Clean("/"+s.SubPath), "/")
+	}
+	s.URL = s.Address
+	if s.Ref != "" || s.SubPath != "" {
+		s.URL += "#" + s.Ref
+	}
+	if s.SubPath != "" {
+		s.URL += ":" + s.SubPath
+	}
+	return s
+}
+
+// gitAddresses lists what to give git for this repository, in order. https
+// comes first because it fails without asking anything when Git has no
+// credentials for the host, while ssh may ask to trust the host's key.
+func (s *Source) gitAddresses() []string {
+	if s.Host == "git" {
+		return []string{s.Address}
+	}
+	host := strings.SplitN(s.Address, "/", 4)[2]
+	return []string{s.Address + ".git", "git@" + host + ":" + s.RepoPath + ".git"}
+}
+
+// cacheKey names the snapshot, which sources that differ only in their
+// directory share.
 func (s *Source) cacheKey() string {
-	sum := sha1.Sum([]byte(s.URL))
-	slug := strings.NewReplacer("/", "-", "_", "-").Replace(s.RepoPath)
+	id := s.Address
+	if s.Ref != "" {
+		id += "#" + s.Ref
+	}
+	sum := sha1.Sum([]byte(id))
+	slug := strings.NewReplacer("/", "-", "_", "-", "~", "-", ":", "-").Replace(s.RepoPath)
 	return slug + "-" + hex.EncodeToString(sum[:4])
 }
 
@@ -181,11 +282,12 @@ func httpGet(rawURL string) []byte {
 		die("cannot reach %s: %v", rawURL, err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusUnauthorized ||
-		resp.StatusCode == http.StatusForbidden {
-		die("%s: repo not found or private (only public repos are supported)", rawURL)
-	}
-	if resp.StatusCode != http.StatusOK {
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests:
+		// private, missing, or over the limit for anonymous requests
+		panic(&userError{msg: fmt.Sprintf("%s: HTTP %d", rawURL, resp.StatusCode), denied: true})
+	default:
 		die("%s: HTTP %d", rawURL, resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 512<<20))
@@ -203,88 +305,218 @@ func httpJSON(rawURL string) map[string]any {
 	return data
 }
 
-// repoInfo resolves the default branch (and HEAD commit when cheap) for the
-// repo's host.
-func (s *Source) repoInfo() (branch, commit string) {
-	encoded := url.PathEscape(s.RepoPath)
+// hostInfo asks the host's public API for the commit to download, and for the
+// name of the default branch when no ref was given.
+func (s *Source) hostInfo() (branch, commit string) {
+	branch = s.Ref
+	var api, commits, key string
 	switch s.Host {
 	case "github":
-		data := httpJSON("https://api.github.com/repos/" + s.RepoPath)
-		branch, _ = data["default_branch"].(string)
-		if branch != "" {
-			c := httpJSON("https://api.github.com/repos/" + s.RepoPath + "/commits/" + branch)
-			commit, _ = c["sha"].(string)
-		}
+		api = "https://api.github.com/repos/" + s.RepoPath
+		commits, key = api+"/commits/", "sha"
 	case "gitlab":
-		data := httpJSON("https://gitlab.com/api/v4/projects/" + encoded)
-		branch, _ = data["default_branch"].(string)
-		if branch != "" {
-			c := httpJSON("https://gitlab.com/api/v4/projects/" + encoded + "/repository/commits/" + url.PathEscape(branch))
-			commit, _ = c["id"].(string)
-		}
+		api = "https://gitlab.com/api/v4/projects/" + url.PathEscape(s.RepoPath)
+		commits, key = api+"/repository/commits/", "id"
 	case "bitbucket":
-		data := httpJSON("https://api.bitbucket.org/2.0/repositories/" + s.RepoPath)
+		api = "https://api.bitbucket.org/2.0/repositories/" + s.RepoPath
+		commits, key = api+"/commit/", "hash"
+	}
+	if branch == "" {
+		data := httpJSON(api)
+		branch, _ = data["default_branch"].(string)
 		if mb, ok := data["mainbranch"].(map[string]any); ok {
 			branch, _ = mb["name"].(string)
 		}
-		if branch != "" {
-			c := httpJSON("https://api.bitbucket.org/2.0/repositories/" + s.RepoPath + "/refs/branches/" + url.PathEscape(branch))
-			if t, ok := c["target"].(map[string]any); ok {
-				commit, _ = t["hash"].(string)
-			}
-		}
 	}
 	if branch == "" {
-		die("%s: could not determine the default branch", s.URL)
+		die("%s: could not determine the default branch", s.Address)
+	}
+	commit, _ = httpJSON(commits + url.PathEscape(branch))[key].(string)
+	if commit == "" {
+		die("%s: could not determine the commit of %s", s.Address, branch)
 	}
 	return branch, commit
 }
 
-func (s *Source) tarballURL(branch string) string {
+func (s *Source) tarballURL(commit string) string {
 	switch s.Host {
 	case "github":
-		return "https://codeload.github.com/" + s.RepoPath + "/tar.gz/refs/heads/" + branch
+		return "https://codeload.github.com/" + s.RepoPath + "/tar.gz/" + commit
 	case "gitlab":
 		repo := s.RepoPath[strings.LastIndex(s.RepoPath, "/")+1:]
-		return "https://gitlab.com/" + s.RepoPath + "/-/archive/" + branch + "/" + repo + "-" + branch + ".tar.gz"
+		return "https://gitlab.com/" + s.RepoPath + "/-/archive/" + commit + "/" + repo + "-" + commit + ".tar.gz"
 	case "bitbucket":
-		return "https://bitbucket.org/" + s.RepoPath + "/get/" + branch + ".tar.gz"
+		return "https://bitbucket.org/" + s.RepoPath + "/get/" + commit + ".tar.gz"
 	}
 	die("unsupported host %s", s.Host)
 	return ""
 }
 
-// fetchSnapshot downloads and extracts the repo tarball into the cache,
-// replacing any existing snapshot atomically.
-func fetchSnapshot(s *Source) {
-	branch, commit := s.repoInfo()
-	raw := httpGet(s.tarballURL(branch))
-	gz, err := gzip.NewReader(bytes.NewReader(raw))
+// fetchSnapshot downloads the repository into the cache, replacing any
+// existing snapshot.
+func fetchSnapshot(s *Source) { refreshSnapshot(s, true) }
+
+// refreshSnapshot brings the cached snapshot up to date and reports whether it
+// changed. Unless forced, a snapshot of the current commit is kept.
+//
+// Public repositories of the known hosts are downloaded as archives, which
+// needs neither git nor an account. When the host refuses, and for every other
+// host, the repository is read with git and the user's credentials.
+func refreshSnapshot(s *Source, force bool) bool {
+	have := sourceMeta{}
+	if isDir(s.cacheDir()) && !force {
+		have = readSnapshotMeta(s.cacheDir())
+	}
+	if s.Host != "git" {
+		changed := false
+		failed := attempt(func() {
+			branch, commit := s.hostInfo()
+			changed = s.store(have, branch, commit, func(dir string) { s.download(commit, dir) })
+		})
+		if failed == nil {
+			return changed
+		}
+		if !failed.denied {
+			panic(failed)
+		}
+	}
+	var problems []string
+	for _, address := range s.gitAddresses() {
+		repo := newGitRepo()
+		defer repo.close()
+		branch, commit, err := repo.head(address, s.Ref)
+		if err != nil {
+			problems = append(problems, address+": "+err.Error())
+			continue
+		}
+		return s.store(have, branch, commit, func(dir string) {
+			if err := repo.export(address, s.Ref, commit, dir); err != nil {
+				die("%s: %v", address, err)
+			}
+			repo.exportSubmodules(address, commit, dir, 0)
+		})
+	}
+	die("cannot read %s: it does not exist, or your Git credentials do not give access to it\n  %s",
+		s.Address, strings.Join(problems, "\n  "))
+	return false
+}
+
+// download extracts the host's archive of a commit into dir. Archives leave
+// submodules out, so a repository that has any is read with git.
+func (s *Source) download(commit, dir string) {
+	gz, err := gzip.NewReader(bytes.NewReader(httpGet(s.tarballURL(commit))))
 	if err != nil {
-		die("%s: invalid tarball", s.URL)
+		die("%s: invalid tarball", s.Address)
 	}
 	defer gz.Close()
-
-	root := cacheRoot()
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		die("cannot create %s: %v", display(root), err)
+	extractTarball(gz, dir)
+	if !isFile(filepath.Join(dir, ".gitmodules")) {
+		return
 	}
-	tmp, err := os.MkdirTemp(root, ".fetch-")
-	if err != nil {
-		die("cannot create %s: %v", display(root), err)
+	failed := attempt(func() {
+		repo := newGitRepo()
+		defer repo.close()
+		address := s.Address + ".git"
+		if _, err := repo.network("fetch", "-q", "--depth", "1", "--no-tags", "--", address, commit); err != nil {
+			die("%v", err)
+		}
+		repo.exportSubmodules(address, commit, dir, 0)
+	})
+	if failed != nil {
+		warn("%s: its submodules were not downloaded: %s", s.Address, failed.msg)
 	}
-	defer os.RemoveAll(tmp)
-	extractTarball(gz, tmp)
+}
 
+// store fills a new snapshot directory and puts it in the cache, unless the
+// snapshot there is already of that commit.
+func (s *Source) store(have sourceMeta, branch, commit string, fill func(dir string)) bool {
 	final := s.cacheDir()
-	os.RemoveAll(final)
-	if err := os.Rename(tmp, final); err != nil {
-		die("cannot store snapshot in %s: %v", display(final), err)
+	changed := have.Commit != commit
+	if changed {
+		root := cacheRoot()
+		if err := os.MkdirAll(root, 0o755); err != nil {
+			die("cannot create %s: %v", display(root), err)
+		}
+		tmp, err := os.MkdirTemp(root, ".fetch-")
+		if err != nil {
+			die("cannot create %s: %v", display(root), err)
+		}
+		defer os.RemoveAll(tmp)
+		fill(tmp)
+		os.RemoveAll(final)
+		if err := os.Rename(tmp, final); err != nil {
+			die("cannot store snapshot in %s: %v", display(final), err)
+		}
 	}
-	meta := sourceMeta{URL: s.URL, Ref: branch, Commit: commit, FetchedAt: time.Now().Format(time.RFC3339)}
+	address := *s
+	address.SubPath = ""
+	meta := sourceMeta{URL: address.finish().URL, Ref: branch, Commit: commit, FetchedAt: time.Now().Format(time.RFC3339)}
 	rawMeta, _ := json.MarshalIndent(meta, "", "  ")
-	if err := os.WriteFile(filepath.Join(final, ".aitools-source.json"), append(rawMeta, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(final, snapshotMetaName), append(rawMeta, '\n'), 0o644); err != nil {
 		die("cannot write snapshot metadata: %v", err)
+	}
+	return changed
+}
+
+const snapshotMetaName = ".aitools-source.json"
+
+// refreshSources updates the snapshots that `aitools update` reads: the given
+// repository, or those the named tools (all, without names) were installed
+// from. A failure is not fatal, because the cached snapshot is still usable.
+func refreshSources(args *cliArgs, data *stateData) {
+	var sources []*Source
+	add := func(src *Source) { sources = append(sources, src) }
+	if args.repo != "" {
+		add(parseSource(args.repo))
+	} else {
+		unrecorded := map[string]bool{}
+		for _, name := range args.names {
+			unrecorded[name] = true
+		}
+		for i := range data.Installs {
+			e := &data.Installs[i]
+			tool := e.Name
+			if e.kind() == "skill" {
+				tool = e.Skill
+			}
+			wanted := len(args.names) == 0
+			for _, name := range args.names {
+				if name == tool || skillDirName(name) == tool {
+					wanted = true
+					if e.Source != "" {
+						delete(unrecorded, name)
+					}
+				}
+			}
+			if wanted && e.Source != "" {
+				if failed := attempt(func() { add(parseSource(e.Source)) }); failed != nil {
+					warn("%s", failed.msg)
+				}
+			}
+		}
+		if len(args.names) == 0 || len(unrecorded) > 0 {
+			if src := defaultSource(); src != nil {
+				add(src)
+			}
+		}
+	}
+	done := map[string]bool{}
+	for _, src := range sources {
+		if src.Kind != "remote" || done[src.cacheKey()] || !isDir(src.cacheDir()) {
+			continue // a source without a snapshot is downloaded when first read
+		}
+		done[src.cacheKey()] = true
+		old := readSnapshotMeta(src.cacheDir())
+		changed := false
+		if failed := attempt(func() { changed = refreshSnapshot(src, false) }); failed != nil {
+			when := ""
+			if t, err := time.Parse(time.RFC3339, old.FetchedAt); err == nil {
+				when = " from " + t.Format("2006-01-02 15:04")
+			}
+			warn("cannot check %s for changes; using the copy%s: %s", src.Address, when, failed.msg)
+		} else if changed {
+			fmt.Printf("refreshed %s  %s → %s\n", src.Address, shortCommit(old.Commit), shortCommit(readSnapshotMeta(src.cacheDir()).Commit))
+		}
 	}
 }
 
@@ -293,6 +525,8 @@ func fetchSnapshot(s *Source) {
 func extractTarball(r io.Reader, dir string) {
 	tr := tar.NewReader(r)
 	var sawEntries bool
+	// links are created last, so that no entry is written through one
+	var links [][2]string
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -337,8 +571,12 @@ func extractTarball(r io.Reader, dir string) {
 			if !isInside(target, dir) {
 				continue // ignore links escaping the snapshot
 			}
-			os.Remove(dest)
-			os.Symlink(hdr.Linkname, dest)
+			links = append(links, [2]string{hdr.Linkname, dest})
+		}
+	}
+	for _, link := range links {
+		if !present(link[1]) && os.MkdirAll(filepath.Dir(link[1]), 0o755) == nil {
+			os.Symlink(link[0], link[1])
 		}
 	}
 	if !sawEntries {
@@ -348,7 +586,7 @@ func extractTarball(r io.Reader, dir string) {
 
 func readSnapshotMeta(dir string) sourceMeta {
 	var meta sourceMeta
-	raw, err := os.ReadFile(filepath.Join(dir, ".aitools-source.json"))
+	raw, err := os.ReadFile(filepath.Join(dir, snapshotMetaName))
 	if err == nil {
 		json.Unmarshal(raw, &meta)
 	}

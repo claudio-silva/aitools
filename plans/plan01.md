@@ -9,7 +9,8 @@ Milestones 1 to 5 are implemented in 0.3.0 (not yet released). Tested against a 
 Decisions made during implementation, which supersede the sections below where they differ:
 
 - **Scope needs the agent on both hosts.** A platform is synced only when its agent is installed on the source and on the target (sections 3.2 and 4 said target only). Otherwise an inbound `--overwrite` from a host without Cursor removed every managed Cursor skill on the target, because "no Cursor items exported" looked like "Cursor items deleted".
-- **Default platforms for agy and grok.** Without `--platform`, `install` targets the four original platforms as before, plus agy and grok only when their agent is installed, so `aitools` does not create `~/.gemini` or `~/.grok` on machines that don't use them.
+- **Cursor is part of `grok`.** Cursor was renamed Grok Build on 30 November 2026, so the separate `cursor` platform described below was dropped before the release. `cursor` is accepted as another name for `grok`, and `~/.cursor/rules` is synced as one of Grok's global rules folders.
+- **Default platforms for agy and grok.** Without `--platform`, `install` targets Codex, Claude Code, and Devin as before, plus agy and grok only when their agent is installed, so `aitools` does not create `~/.gemini` or `~/.grok` on machines that don't use them.
 - **No separate `plan` peer command.** `sync-peer apply --plan-only` returns the plan as JSON; `sync-peer apply --expect=<digest>` applies it (section 5).
 - **Portable sources.** An install record whose source is a local checkout on the source host is exported as the checkout's `origin` URL, or with no source when it has none. A record whose source differs on the target is refreshed without touching files.
 - **Identical foreign rules files are adopted.** A rules file on the target with exactly the source's content is recorded in `rules.json` without `--force`, since no file changes.

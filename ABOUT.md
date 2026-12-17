@@ -6,14 +6,27 @@ The layout is free-form. No directory names are required, and no metadata is nee
 
 ## Skills
 
-A skill is a directory containing `SKILL.md`. Discovery matches the [`skills`](https://github.com/vercel-labs/skills) CLI (`npx skills add`), so a repository that works with one works with the other:
+A skill is a directory containing `SKILL.md`. Discovery follows the rules of the [`skills`](https://github.com/vercel-labs/skills) CLI (`npx skills add`, version 1.11), so a repository offers the same skills through both tools:
 
-- A `SKILL.md` at the repository root makes the whole repository one skill.
-- Otherwise these containers are searched up to three levels deep: `skills/`, `skills/.curated/`, `skills/.experimental/`, `skills/.system/`, `.agents/skills/`, `.claude/skills/`. Group skills however you like: `skills/<name>/` and `skills/<group>/<name>/` both work.
-- If the containers hold no skills, the whole repository is searched.
-- A skill directory hides any `SKILL.md` nested inside it. Hidden directories, `node_modules`, and `vendor` are skipped.
+1. A valid `SKILL.md` at the repository root makes the whole repository one skill.
+2. Otherwise, all of these locations are searched:
+   - The directories directly below the repository root.
+   - `skills/`, `skills/.curated/`, `skills/.experimental/`, and `skills/.system/`, up to three levels deep. Both `skills/<name>/` and `skills/<group>/<name>/` work.
+   - The project skill directories of coding agents, such as `.agents/skills/`, `.claude/skills/`, and `.codex/skills/`, up to three levels deep.
+   - The directories listed under `paths` in `skills.sh.json`, up to three levels deep. Each path starts with `./`.
+   - The skills of local Claude Code plugins, declared in `.claude-plugin/marketplace.json` and `.claude-plugin/plugin.json`: the `skills` paths and the `skills/` directory of each plugin.
+3. If these hold no skills, the whole repository is searched, up to five levels deep, except `dist` and `build` directories.
 
-`SKILL.md` needs YAML frontmatter with `name` (lowercase letters, digits, and hyphens; it names the installed directory) and `description`. A skill missing either is skipped with a warning. Quote values that contain `: `. aitools reads them anyway, but warns, because strict YAML parsers (including `npx skills`) skip the skill.
+`node_modules`, `.git`, and `__pycache__` are never searched. In step 2, a skill directory hides any `SKILL.md` nested inside it. These rules also apply:
+
+- **File and directory names:** letter case does not matter in `SKILL.md` and in the standard directories. The file is always installed as `SKILL.md`.
+- **Duplicate names:** the first skill found is used. `aitools` warns when the other one's `SKILL.md` is different.
+- **Internal skills:** a skill with `metadata.internal: true` in its frontmatter is left out of `list` and `--all`, but can be installed by name. Set `INSTALL_INTERNAL_SKILLS=1` to treat internal skills like any other.
+- **Skills used by the repository itself:** skills in agent directories that are listed in `skills-lock.json` are skipped, because they come from another repository.
+- **Symbolic links:** links to other files of the repository are installed as copies. Links that leave the repository are skipped.
+- **Submodules:** submodules on the same host as the repository are included, if `git` is installed.
+
+`SKILL.md` needs YAML frontmatter with `name` and `description`. A skill missing either is skipped with a warning. The installed directory is the name in lowercase, with a hyphen in place of spaces and other separators: `My Skill` becomes `my-skill`. Use the directory name directly to avoid surprises. Quote values that contain `: `. `aitools` can read them unquoted, but warns, because the frontmatter is then not valid YAML and `npx skills` skips the skill.
 
 By default, the whole skill directory is installed — every file except dotfiles, `.DS_Store`, `__pycache__`, `.pyc` files, and `aitools.json` — to every platform. If the skill ships helper scripts or binaries, document in `SKILL.md` how the agent should invoke them; aitools preserves permissions.
 
@@ -33,7 +46,7 @@ Put an `aitools.json` next to `SKILL.md`, or describe the skill under `skills.<n
 }
 ```
 
-- `platforms`: the platforms this skill supports: `cursor`, `codex`, `claude-code`, `devin`, `agy`, `grok`. Omitted means all.
+- `platforms`: the platforms this skill supports: `codex`, `claude-code`, `devin`, `agy`, `grok`. Omitted means all. `cursor` is accepted as another name for `grok`, because Cursor is now Grok Build. When a manifest has `files` entries for `grok`, entries that name only `cursor` do not apply to it.
 - `exclude` — paths or globs, relative to the skill directory, left out of the default copy. A match on a directory excludes everything under it.
 - `files` — placements beyond the default copy. Each entry is `{"from", "to", "platforms"}`; only `from` is required:
   - `from` is a file, a directory, or a glob such as `te-agents/*.toml`. It stays inside the skill directory and cannot contain `..` or `**`. Its files are taken out of the default copy and installed only as this entry says.
@@ -49,7 +62,7 @@ Variables in `to` and `remove` (longer names expand first):
 | --- | --- |
 | `$SKILL_DIR` | Destination skill directory |
 | `$SKILLS_DIR` | Platform skills directory for this install |
-| `$PLATFORM_HOME` | Config root for this platform and scope (e.g. global cursor is `~/.cursor`, local codex is `<project>/.codex`) |
+| `$PLATFORM_HOME` | Config root for this platform and scope (e.g. global claude-code is `~/.claude`, local codex is `<project>/.codex`) |
 | `$CODEX_HOME` | Codex user config directory, in both scopes |
 | `$GROK_HOME` | Grok user config directory, in both scopes |
 | `$HOME` | Home directory |
@@ -74,7 +87,7 @@ An MCP server is a directory whose `aitools.json` has a `settings` key — any d
 ```
 
 - `settings` (required) — the object written into each platform's MCP config under `mcpServers.<name>` (JSON) or `mcp_servers.<name>` (Codex and Grok TOML).
-- `platforms` (optional): a subset of `cursor`, `codex`, `claude-code`, `devin`, `agy`, `grok`. Omitted means all.
+- `platforms` (optional): a subset of `codex`, `claude-code`, `devin`, `agy`, `grok`. Omitted means all.
 - `files` (optional) — payload paths relative to the server directory, copied to `~/.local/share/aitools/mcp/<name>/`. Entries are strings or `{"from", "to"}` objects, where `to` may use `$SERVER_DIR` and `$HOME`.
 - `message` (optional) — shown after install.
 - `binaries` (optional): which file is the server's binary on each operating system and CPU. Only needed when `aitools` cannot find the binaries by itself; see [Binaries](#binaries).
@@ -180,8 +193,7 @@ Skills:
 
 | Platform | Global | Local (project) |
 | --- | --- | --- |
-| cursor | `~/.cursor/skills` | `.cursor/skills` |
-| codex | `$CODEX_HOME/skills` | `.agents/skills` |
+| codex | `$CODEX_HOME/skills` | `.agents/skills` or `.codex/skills` |
 | claude-code | `~/.claude/skills` | `.claude/skills` |
 | devin | `~/.config/devin/skills` | `.devin/skills` |
 | agy | `~/.gemini/config/skills` | `.agents/skills` |
@@ -191,14 +203,13 @@ MCP configs:
 
 | Platform | Global | Local (project) |
 | --- | --- | --- |
-| cursor | `~/.cursor/mcp.json` | `.cursor/mcp.json` |
 | codex | `$CODEX_HOME/config.toml` | `.codex/config.toml` |
 | claude-code | `~/.claude.json` | `.mcp.json` |
 | devin | `~/.config/devin/mcp_config.json` | `.devin/mcp_config.json` |
 | agy | `~/.gemini/config/mcp_config.json` | `.agents/mcp_config.json` |
-| grok | `$GROK_HOME/config.toml` | `.grok/config.toml` |
+| grok | `~/.cursor/mcp.json` or `$GROK_HOME/config.toml` | `.cursor/mcp.json` or `.grok/config.toml` |
 
-`$CODEX_HOME` defaults to `~/.codex` and `$GROK_HOME` to `~/.grok`. Shipped binaries go to `~/bin` when it exists and is writable, else `~/.local/bin`. Multi-file MCP payloads (Python/JS trees, data files) go to the managed directory `~/.local/share/aitools/mcp/<name>/` — never into the user's bin directories — and `settings` reference it as `$SERVER_DIR`.
+`$CODEX_HOME` defaults to `~/.codex` and `$GROK_HOME` to `~/.grok`. Grok Build's MCP servers go to `.cursor/mcp.json` when its desktop app is installed. A project skill for `codex` goes to `.codex/skills` when fewer other installed agents read that folder. The README has [the map of which agents read each location](README.md#which-agents-read-each-location). Shipped binaries go to `~/bin` when it exists and is writable, else `~/.local/bin`. Multi-file MCP payloads (Python/JS trees, data files) go to the managed directory `~/.local/share/aitools/mcp/<name>/` — never into the user's bin directories — and `settings` reference it as `$SERVER_DIR`.
 
 ## Install semantics
 
@@ -206,12 +217,13 @@ MCP configs:
 - A destination that already exists and wasn't installed by aitools is left alone — the install fails for that destination rather than overwriting foreign files.
 - Reinstalling replaces managed files and deletes files inside the skill directory that the repository no longer ships.
 - `uninstall` deletes recorded paths and the skill's `remove` paths, keeping paths still used by another recorded install. Deleted files are kept in `~/.local/state/aitools/trash` until the next run that changes something. Paths outside the platform tool directories are never removed, and a symlinked install aborts the operation.
+- With `--platform`, `uninstall` first copies the tool for every other installed agent that loads it from the location being cleared, and records the copy as that agent's install. If an agent cannot keep the tool, it asks before continuing, or stops when it has no terminal; `--yes` accepts.
 - An MCP entry in a platform config that aitools didn't record is left in place. `uninstall` removes the recorded binary/payload copies when no other install needs them; for a foreign entry it only removes the config key — never files it didn't write. `install --force`/`uninstall --force` override the foreign-entry guards.
-- `update` reinstalls tools whose repository copy is newer — comparing the repository files' modification times against the installed copies.
+- `update` reinstalls the tools that changed in the repository since they were installed: their files, the places these are installed to, or an MCP server's settings or binary. Changes to other tools of the repository do not matter. Edits made to an installed copy are kept until the tool changes in the repository. For tools that arrived through `sync`, and those installed before version 0.3, there is no record to compare with: they are reinstalled when the repository's files are newer, and, for skills, also different.
 
 ## Versions
 
-A tool's version is `v` plus the local modification time of its newest installed file, to the minute: `vYYMMDDHHmm`. There is no counter to bump — editing a file in the repository is the version bump. `about` prints the repository version; `installed --version` prints the installed copy, and `▲` marks tools where the repository is newer:
+A tool's version is `v` plus the local modification time of its newest installed file, to the minute: `vYYMMDDHHmm`. There is no counter to bump: editing a file in the repository is enough for `update` to install it. `about` prints the repository version; `installed --version` prints the installed copy, and `▲` marks tools where the repository is newer:
 
 ```text
 ◉ auto-routing - v2608151725
@@ -238,9 +250,10 @@ aitools setup [--remove]
 | `-g`, `--global` | User-level directories (default for install/update/uninstall) |
 | `-l`, `--local` | Project directories |
 | `-C`, `--directory DIR` | Project directory for `--local` (default: cwd) |
-| `-p`, `--platform NAME` | `cursor`, `codex`, `claude-code`, `devin`, `agy`, `grok`; repeat or comma-separate |
+| `-p`, `--platform NAME` | `codex`, `claude-code`, `devin`, `agy`, `grok`; repeat or comma-separate |
 | `-a`, `--all` | Every matching tool (install), every outdated install (update), every recorded install (uninstall) |
 | `-n`, `--dry-run` | Print planned changes without touching files |
+| `--yes` | `uninstall`: accept without a prompt that other agents lose a tool |
 | `-f`, `--force` | `install`: replace a foreign tool occupying the destination. `uninstall`: also remove copies with no install record |
 | `--version` | With `installed`, append each tool's version |
 | `--choose-binary` | With `install`/`update`, choose again which repository file is an MCP server's binary |

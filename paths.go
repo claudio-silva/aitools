@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 )
 
-var platformOrder = []string{"cursor", "codex", "claude-code", "devin", "agy", "grok"}
+// platformOrder names every supported agent. "grok" is Grok Build: its terminal
+// and its desktop app, formerly Cursor (see cursor.go).
+var platformOrder = []string{"codex", "claude-code", "devin", "agy", "grok"}
 
 var skipDirNames = map[string]bool{"__pycache__": true, ".git": true}
 
@@ -19,6 +21,8 @@ type Skill struct {
 	Manifest  manifest
 	Root      string // source repo root (local dir or cache snapshot)
 	Source    string // normalized source URL/path this tool came from
+	File      string // name of the SKILL.md in Path; its letter case may differ
+	Internal  bool   // marked metadata.internal: hidden unless named
 }
 
 type Target struct {
@@ -93,14 +97,14 @@ func cacheRoot() string {
 }
 
 // platformPaths returns (skillsDir, platformHome) for a platform and scope.
+// Where a platform reads several folders, this is the standard one; overlap.go
+// knows the others.
 func platformPaths(platform, scope, project string) (string, string) {
 	if scope == "local" {
 		if project == "" {
 			die("local scope needs a project directory")
 		}
 		switch platform {
-		case "cursor":
-			return filepath.Join(project, ".cursor", "skills"), filepath.Join(project, ".cursor")
 		case "codex":
 			return filepath.Join(project, ".agents", "skills"), filepath.Join(project, ".codex")
 		case "claude-code":
@@ -115,8 +119,6 @@ func platformPaths(platform, scope, project string) (string, string) {
 	}
 	h := homeDir()
 	switch platform {
-	case "cursor":
-		return filepath.Join(h, ".cursor", "skills"), filepath.Join(h, ".cursor")
 	case "codex":
 		return filepath.Join(codexHome(), "skills"), codexHome()
 	case "claude-code":
@@ -142,4 +144,11 @@ func makeTarget(platform, scope, project, name string) Target {
 		PlatformHome: platformHome,
 		SkillDir:     filepath.Join(skillsDir, name),
 	}
+}
+
+// at returns the target with the tool in another of the agent's folders.
+func (t Target) at(skillsDir string) Target {
+	t.SkillDir = filepath.Join(skillsDir, filepath.Base(t.SkillDir))
+	t.SkillsDir = skillsDir
+	return t
 }

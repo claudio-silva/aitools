@@ -10,16 +10,44 @@ import (
 )
 
 // userError is a user-facing failure. Its message is printed as-is.
-type userError struct{ msg string }
+type userError struct {
+	msg    string
+	denied bool // the host refused an anonymous request
+}
 
 func (e *userError) Error() string { return e.msg }
 
 func die(format string, args ...any) {
-	panic(&userError{fmt.Sprintf(format, args...)})
+	panic(&userError{msg: fmt.Sprintf(format, args...)})
+}
+
+// attempt runs fn and returns the failure it died with, or nil.
+func attempt(fn func()) (failed *userError) {
+	defer func() {
+		if r := recover(); r != nil {
+			ue, ok := r.(*userError)
+			if !ok {
+				panic(r)
+			}
+			failed = ue
+		}
+	}()
+	fn()
+	return nil
 }
 
 func warn(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, "warning: "+format+"\n", args...)
+}
+
+var warned = map[string]bool{}
+
+// warnOnce is for checks that run once per platform.
+func warnOnce(format string, args ...any) {
+	if msg := fmt.Sprintf(format, args...); !warned[msg] {
+		warned[msg] = true
+		warn("%s", msg)
+	}
 }
 
 func expandHome(path string) string {

@@ -29,6 +29,7 @@ type syncPlan struct {
 	Skipped  []string `json:"skipped"`
 	Current  int      `json:"current"` // items already identical
 	Digest   string   `json:"digest"`
+	restart  []string // MCP servers that running agents keep the old version of
 	ops      []func()
 	removeOp []func()
 }
@@ -153,6 +154,7 @@ func runPlan(plan *syncPlan) {
 	for _, op := range plan.removeOp {
 		op()
 	}
+	printRestart(plan.restart)
 }
 
 // --- skills ------------------------------------------------------------------------
@@ -221,7 +223,7 @@ func (pl *planner) planSkill(item bundleItem, target Target, data *stateData) {
 		return
 	}
 	replaceForeign := false
-	if rec == nil && present(skillDir) {
+	if (rec == nil || !samePlace(rec.place(), target.SkillsDir)) && present(skillDir) && !skillDirRecorded(data, skillDir) {
 		if !pl.force {
 			pl.conflict("%s: %s exists and was not installed by aitools (use --force to replace it)", label, displayLink(skillDir))
 			return
@@ -232,6 +234,12 @@ func (pl *planner) planSkill(item bundleItem, target Target, data *stateData) {
 	keep := map[string]bool{}
 	var external []string
 	differs := rec == nil || replaceForeign
+	// an install in another folder (one made for Cursor) moves to this one
+	old := data.cursorCopiesOf("skill", target.key(item.Name))
+	if rec != nil && !samePlace(rec.place(), target.SkillsDir) {
+		old = append(old, rec.place())
+	}
+	differs = differs || len(old) > 0
 	for _, f := range item.Files {
 		dest := bundleDest(f, target)
 		if isDir(dest) && !isSymlink(dest) {
@@ -309,6 +317,7 @@ func (pl *planner) planSkill(item bundleItem, target Target, data *stateData) {
 			SkillDir: resolve(skillDir), ExternalFiles: external, Source: item.Source,
 		})
 		saveState(data)
+		places{"skill", "global", ""}.retire(data, item.Name, target.Platform, old, platformOrder, []string{target.Platform}, false)
 	})
 }
 
@@ -338,7 +347,7 @@ func (pl *planner) planMcps(m *bundleManifest, scope []string, data *stateData) 
 		}
 		target := makeTarget(item.Platform, "global", "", item.Name)
 		synced[target.key(item.Name)] = true
-		pl.planMcp(item, target, data)
+		pl.planMcp(item, target, scope, data)
 	}
 	pl.planChoices(m, data)
 	if pl.mode != modeOverwrite {
@@ -374,6 +383,11 @@ func (pl *planner) planMcps(m *bundleManifest, scope []string, data *stateData) 
 	}
 }
 
+func isRemoteSource(s string) (remote bool) {
+	attempt(func() { remote = parseSource(s).Kind == "remote" })
+	return remote
+}
+
 // planChoices copies the source's binary choices for the synced servers, so
 // an update on this host does not ask again.
 func (pl *planner) planChoices(m *bundleManifest, data *stateData) {
@@ -381,8 +395,8 @@ func (pl *planner) planChoices(m *bundleManifest, data *stateData) {
 	for _, c := range m.Choices {
 		c := c
 		system, ok := parseSystem(c.System)
-		if !ok || system != c.System || !skillNameRe.MatchString(c.Name) || !cleanRel(c.Path, false) ||
-			!strings.HasPrefix(c.Repo, "https://") {
+		if !ok || system != c.System || !mcpNameRe.MatchString(c.Name) || !cleanRel(c.Path, false) ||
+			!isRemoteSource(c.Repo) {
 			pl.conflict("MCP server %q: invalid binary choice in the bundle", c.Name)
 			continue
 		}
@@ -404,10 +418,16 @@ func (pl *planner) planChoices(m *bundleManifest, data *stateData) {
 	}
 }
 
-func (pl *planner) planMcp(item bundleItem, target Target, data *stateData) {
+func (pl *planner) planMcp(item bundleItem, target Target, scope []string, data *stateData) {
 	label := fmt.Sprintf("MCP server %s (%s)", item.Name, item.Platform)
-	config := mcpConfigPath(item.Platform, "global", "")
 	rec := findEntry(data.Installs, target.key(item.Name), "mcp")
+	where := places{"mcp", "global", ""}
+	config := where.current(data, item.Name, item.Platform)
+	old := data.cursorCopiesOf("mcp", target.key(item.Name))
+	if rec != nil && !where.settled(item.Platform, config) {
+		old = append(old, config)
+		config = where.best(item.Platform, scope)
+	}
 	if pl.mode == modeUpdate && rec == nil {
 		pl.plan.Skipped = append(pl.plan.Skipped, label+": not installed here")
 		return
@@ -416,7 +436,7 @@ func (pl *planner) planMcp(item bundleItem, target Target, data *stateData) {
 		pl.conflict("%s: %s contains comments, which aitools would drop (use --force)", label, displayLink(config))
 		return
 	}
-	if rec == nil && configHasServer(config, item.Name) && !pl.force {
+	if rec == nil && len(old) == 0 && configHasServer(config, item.Name) && !pl.force {
 		pl.conflict("%s: %s already has an entry not installed by aitools (use --force to replace it)", label, displayLink(config))
 		return
 	}
@@ -440,7 +460,7 @@ func (pl *planner) planMcp(item bundleItem, target Target, data *stateData) {
 			return
 		}
 	}
-	differs := rec == nil
+	differs := rec == nil || len(old) > 0
 	mapping := map[string]string{}
 	dest := ""
 	if binFile != nil {
@@ -523,6 +543,8 @@ func (pl *planner) planMcp(item bundleItem, target Target, data *stateData) {
 	verb := "update"
 	if rec == nil {
 		verb = "install"
+	} else {
+		pl.plan.restart = append(pl.plan.restart, item.Name)
 	}
 	pl.plan.Changes = append(pl.plan.Changes, verb+" "+label)
 	pl.plan.ops = append(pl.plan.ops, func() {
@@ -579,6 +601,7 @@ func (pl *planner) planMcp(item bundleItem, target Target, data *stateData) {
 			ConfigPath: resolve(config), BinaryPath: resolveOrEmpty(dest), ServerDir: payload, Source: item.Source,
 		})
 		saveState(data)
+		where.retire(data, item.Name, item.Platform, old, platformOrder, []string{item.Platform}, false)
 	})
 }
 
@@ -607,16 +630,16 @@ func (pl *planner) planRules(m *bundleManifest, scope []string) {
 		}
 		a, ok := findRuleArtifact(item.Platform, item.Name)
 		if !ok {
-			pl.plan.Skipped = append(pl.plan.Skipped, fmt.Sprintf("rules %s: unknown to this aitools version", item.Name))
+			pl.plan.Skipped = append(pl.plan.Skipped, fmt.Sprintf("global rules %s: unknown to this aitools version", item.Name))
 			continue
 		}
 		if a.Tree {
 			if isSymlink(a.Path) {
-				pl.plan.Skipped = append(pl.plan.Skipped, fmt.Sprintf("rules %s: is a symlink here", displayLink(a.Path)))
+				pl.plan.Skipped = append(pl.plan.Skipped, fmt.Sprintf("global rules %s: is a symlink here", displayLink(a.Path)))
 				continue
 			}
 			if present(a.Path) && !isDir(a.Path) {
-				pl.conflict("rules %s: exists and is not a directory", displayLink(a.Path))
+				pl.conflict("global rules %s: exists and is not a directory", displayLink(a.Path))
 				continue
 			}
 		}
@@ -624,12 +647,12 @@ func (pl *planner) planRules(m *bundleManifest, scope []string) {
 			dest := a.Path
 			if a.Tree {
 				if f.Rel == "" {
-					pl.conflict("rules %s: bad bundle entry", item.Name)
+					pl.conflict("global rules %s: bad bundle entry", item.Name)
 					continue
 				}
 				dest = filepath.Join(a.Path, filepath.FromSlash(f.Rel))
 			} else if f.Rel != "" {
-				pl.conflict("rules %s: bad bundle entry", item.Name)
+				pl.conflict("global rules %s: bad bundle entry", item.Name)
 				continue
 			}
 			synced[dest] = true
@@ -645,10 +668,10 @@ func (pl *planner) planRules(m *bundleManifest, scope []string) {
 			continue
 		}
 		if isSymlink(r.Path) {
-			pl.plan.Skipped = append(pl.plan.Skipped, fmt.Sprintf("rules %s: is a symlink here; not removed", displayLink(r.Path)))
+			pl.plan.Skipped = append(pl.plan.Skipped, fmt.Sprintf("global rules %s: is a symlink here; not removed", displayLink(r.Path)))
 			continue
 		}
-		pl.plan.Removals = append(pl.plan.Removals, "rules "+displayLink(r.Path))
+		pl.plan.Removals = append(pl.plan.Removals, "global rules "+displayLink(r.Path))
 		pl.plan.removeOp = append(pl.plan.removeOp, func() {
 			if present(r.Path) {
 				trashPath(r.Path)
@@ -660,7 +683,7 @@ func (pl *planner) planRules(m *bundleManifest, scope []string) {
 }
 
 func (pl *planner) planRuleFile(rs *rulesState, platform string, a ruleArtifact, dest string, f bundleFile, source string) {
-	label := "rules " + displayLink(dest)
+	label := "global rules " + displayLink(dest)
 	base := a.Path
 	if !a.Tree {
 		base = filepath.Dir(a.Path)

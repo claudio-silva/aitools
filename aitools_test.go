@@ -56,7 +56,7 @@ func fixtureRepo(t *testing.T, skillDir string, manifestJSON string, files map[s
 	for rel, content := range files {
 		writeFile(t, filepath.Join(root, skillDir, rel), content)
 	}
-	skills, _ := discover(root, root)
+	skills, _ := discover(root, "", root)
 	if len(skills) != 1 {
 		t.Fatalf("discovered %d skills, want 1", len(skills))
 	}
@@ -79,11 +79,11 @@ func testTarget(t *testing.T, project string) Target {
 	t.Helper()
 	base := t.TempDir()
 	return Target{
-		Platform:     "cursor",
+		Platform:     "devin",
 		Scope:        "local",
 		Project:      project,
 		SkillsDir:    filepath.Join(base, "skills"),
-		PlatformHome: filepath.Join(base, ".cursor"),
+		PlatformHome: filepath.Join(base, ".config", "devin"),
 		SkillDir:     filepath.Join(base, "skills", "test"),
 	}
 }
@@ -96,7 +96,7 @@ func TestLooksLikeSource(t *testing.T) {
 		"https://github.com/o/r", "http://x/o/r", "ssh://git@github.com/o/r",
 		"git@github.com:o/r", "git@gitlab.com:o/r.git",
 		"/abs/path", "~/rel", "./rel", "../rel", ".", "..",
-		"owner/repo", "owner/group/repo",
+		"owner/repo", "owner/group/repo", "owner/repo#ref", "github:o/r", "git@work-alias:o/r",
 	}
 	for _, arg := range yes {
 		if !looksLikeSource(arg, false) {
@@ -133,11 +133,26 @@ func TestParseSource(t *testing.T) {
 		{"https://github.com/o/r.git", "remote", "github", "o/r", "https://github.com/o/r"},
 		{"git@github.com:o/r.git", "remote", "github", "o/r", "https://github.com/o/r"},
 		{"ssh://git@gitlab.com/g/r.git", "remote", "gitlab", "g/r", "https://gitlab.com/g/r"},
+		{"github:o/r", "remote", "github", "o/r", "https://github.com/o/r"},
+		{"https://www.github.com/o/r/blob/main/README.md", "remote", "github", "o/r", "https://github.com/o/r"},
+		{"o/r/skills/x", "remote", "github", "o/r", "https://github.com/o/r#:skills/x"},
+		{"o/r#v1.2", "remote", "github", "o/r", "https://github.com/o/r#v1.2"},
+		{"https://github.com/o/r/tree/main/skills/x/", "remote", "github", "o/r", "https://github.com/o/r#main:skills/x"},
+		{"https://github.com/o/r/tree/feat%2Fx", "remote", "github", "o/r", "https://github.com/o/r#feat/x"},
+		{"https://gitlab.com/g/s/r/-/tree/main/skills", "remote", "gitlab", "g/s/r", "https://gitlab.com/g/s/r#main:skills"},
+		{"https://bitbucket.org/o/r/src/main/skills", "remote", "bitbucket", "o/r", "https://bitbucket.org/o/r#main:skills"},
+		{"git@github-work:acme/tools.git", "remote", "git", "acme/tools", "git@github-work:acme/tools.git"},
+		{"git@github-work:acme/tools#dev:skills", "remote", "git", "acme/tools", "git@github-work:acme/tools#dev:skills"},
+		{"ssh://git@git.example.com:2222/g/r.git", "remote", "git", "g/r", "ssh://git@git.example.com:2222/g/r.git"},
+		{"https://git.example.com/g/r", "remote", "git", "g/r", "https://git.example.com/g/r"},
 	}
 	for _, c := range cases {
 		s := parseSource(c.arg)
 		if s.Kind != c.kind || s.Host != c.host || s.RepoPath != c.repo || s.URL != c.url {
 			t.Errorf("parseSource(%q) = {%s %s %s %s}", c.arg, s.Kind, s.Host, s.RepoPath, s.URL)
+		}
+		if again := parseSource(s.URL); again.URL != s.URL || again.Ref != s.Ref || again.SubPath != s.SubPath {
+			t.Errorf("parseSource(%q) does not reproduce itself: %+v", s.URL, again)
 		}
 	}
 }
@@ -156,9 +171,10 @@ func TestParseSourceLocal(t *testing.T) {
 
 func TestParseSourceRejects(t *testing.T) {
 	mustDie(t, func() { parseSource("notasource") })
-	mustDie(t, func() { parseSource("https://example.com/o/r") })
 	mustDie(t, func() { parseSource("https://github.com/onlyowner") })
-	mustDie(t, func() { parseSource("https://github.com/a/b/c") }) // too deep for github
+	mustDie(t, func() { parseSource("o/r/../../x") })
+	mustDie(t, func() { parseSource("o/r#--upload-pack=x") })
+	mustDie(t, func() { parseSource("https://user:secret@git.example.com/o/r") })
 	mustDie(t, func() { parseSource("nosuchdir-xyz") })
 }
 
@@ -267,9 +283,9 @@ func TestExpandInstallPlatformEntry(t *testing.T) {
 	_, skill := fixtureRepo(t, "skills/test",
 		`{"files": [{"from": "agents/openai.yaml", "platforms": ["codex"]}]}`,
 		map[string]string{"agents/openai.yaml": "y"})
-	cursor := testTarget(t, t.TempDir())
-	if got := skillDests(expandInstall(skill, skill.Manifest, cursor), cursor); got != "SKILL.md" {
-		t.Errorf("cursor dests = %s", got)
+	devin := testTarget(t, t.TempDir())
+	if got := skillDests(expandInstall(skill, skill.Manifest, devin), devin); got != "SKILL.md" {
+		t.Errorf("devin dests = %s", got)
 	}
 	codex := testTarget(t, t.TempDir())
 	codex.Platform = "codex"
@@ -296,7 +312,7 @@ func TestSkillManifestRejects(t *testing.T) {
 		root := t.TempDir()
 		writeFile(t, filepath.Join(root, "skills", "s", "SKILL.md"), "---\nname: s\ndescription: d\n---\n")
 		writeFile(t, filepath.Join(root, "skills", "s", manifestName), bad)
-		mustDie(t, func() { discover(root, root) })
+		mustDie(t, func() { discover(root, "", root) })
 	}
 }
 
@@ -329,7 +345,7 @@ func TestDiscoverFreeForm(t *testing.T) {
 		"skills": {"b": {"platforms": ["codex"]}},
 		"mcp": {"ext": {"platforms": ["cursor"], "settings": {"command": "npx"}}}
 	}`)
-	skills, mcps := discover(root, root)
+	skills, mcps := discover(root, "", root)
 	if got := skillNames(skills); got != "a,b,c" {
 		t.Errorf("skills = %s, want a,b,c", got)
 	}
@@ -343,7 +359,7 @@ func TestDiscoverFreeForm(t *testing.T) {
 		mcpNames = append(mcpNames, m.Name+":"+strings.Join(m.Platforms, "+"))
 	}
 	sortStrings(mcpNames)
-	if got := strings.Join(mcpNames, ","); got != "ext:cursor,srv:cursor+codex+claude-code+devin+agy+grok" {
+	if got := strings.Join(mcpNames, ","); got != "ext:grok,srv:codex+claude-code+devin+agy+grok" {
 		t.Errorf("mcps = %s", got)
 	}
 }
@@ -356,7 +372,7 @@ func TestDiscoverRootExclude(t *testing.T) {
 	writeFile(t, filepath.Join(root, "skills", "a", "run.py"), "x")
 	writeFile(t, filepath.Join(root, "skills", "a", manifestName), `{"exclude": ["tests"]}`)
 	writeFile(t, filepath.Join(root, manifestName), `{"exclude": ["README.md"]}`)
-	skills, _ := discover(root, root)
+	skills, _ := discover(root, "", root)
 	target := testTarget(t, t.TempDir())
 	if got := skillDests(expandInstall(skills[0], skills[0].Manifest, target), target); got != "SKILL.md,run.py" {
 		t.Errorf("dests = %s", got)
@@ -367,13 +383,13 @@ func TestDiscoverFallbackAndRoot(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "tools", "deep", "er", "x", "SKILL.md"), skillMD("x"))
 	writeFile(t, filepath.Join(root, "node_modules", "y", "SKILL.md"), skillMD("y"))
-	if skills, _ := discover(root, root); skillNames(skills) != "x" {
+	if skills, _ := discover(root, "", root); skillNames(skills) != "x" {
 		t.Errorf("fallback skills = %s", skillNames(skills))
 	}
 	single := t.TempDir()
 	writeFile(t, filepath.Join(single, "SKILL.md"), skillMD("solo"))
 	writeFile(t, filepath.Join(single, "skills", "other", "SKILL.md"), skillMD("other"))
-	if skills, _ := discover(single, single); skillNames(skills) != "solo" {
+	if skills, _ := discover(single, "", single); skillNames(skills) != "solo" {
 		t.Errorf("root skill = %s", skillNames(skills))
 	}
 }
@@ -385,7 +401,6 @@ func TestDiscoverRejects(t *testing.T) {
 			manifestName: `{"skills": {"a": {}}}`,
 		},
 		"unknown root skill":   {"skills/a/SKILL.md": skillMD("a"), manifestName: `{"skills": {"nope": {}}}`},
-		"duplicate name":       {"skills/a/SKILL.md": skillMD("a"), "skills/g/a/SKILL.md": skillMD("a")},
 		"mcp without settings": {"srv/" + manifestName: `{"platforms": ["cursor"]}`},
 	}
 	for name, files := range cases {
@@ -393,19 +408,7 @@ func TestDiscoverRejects(t *testing.T) {
 		for rel, content := range files {
 			writeFile(t, filepath.Join(root, rel), content)
 		}
-		t.Run(name, func(t *testing.T) { mustDie(t, func() { discover(root, root) }) })
-	}
-}
-
-func TestFrontmatterProblem(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "SKILL.md")
-	writeFile(t, path, "---\nname: x\ndescription: Drive a browser: open, click\n---\n")
-	if frontmatterProblem(path) == "" {
-		t.Error("unquoted ': ' not flagged")
-	}
-	writeFile(t, path, "---\nname: x\ndescription: \"Drive a browser: open\"\nmetadata:\n  a: b: c\n---\n")
-	if p := frontmatterProblem(path); p != "" {
-		t.Errorf("quoted value flagged: %s", p)
+		t.Run(name, func(t *testing.T) { mustDie(t, func() { discover(root, "", root) }) })
 	}
 }
 
@@ -603,7 +606,7 @@ func TestStateRoundTrip(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", tmp)
 	data := &stateData{Version: 1}
 	data.Installs = append(data.Installs, installEntry{
-		Kind: "skill", Skill: "s1", Platform: "cursor", Scope: "global",
+		Kind: "skill", Skill: "s1", Platform: "devin", Scope: "global",
 		SkillDir: "/x/skills/s1",
 	})
 	saveState(data)
@@ -630,7 +633,7 @@ func TestLegacyEntryKind(t *testing.T) {
 func TestStillNeeded(t *testing.T) {
 	ext := resolve("/home/u/.codex/agents/x.toml")
 	data := &stateData{Installs: []installEntry{
-		{Kind: "skill", Skill: "a", Platform: "cursor", Scope: "global",
+		{Kind: "skill", Skill: "a", Platform: "grok", Scope: "global",
 			SkillDir:      resolve("/home/u/.cursor/skills/a"),
 			ExternalFiles: []string{ext}},
 	}}
@@ -689,17 +692,6 @@ func TestExpandMcpFilesEscapes(t *testing.T) {
 			Files: []manifestEntry{{from: "server.py", to: to}},
 		}
 		mustDie(t, func() { expandMcpFiles(server, filepath.Join(t.TempDir(), "srv")) })
-	}
-}
-
-// --- frontmatter -----------------------------------------------------------------
-
-func TestParseFrontmatter(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "SKILL.md")
-	writeFile(t, path, "---\nname: foo\ndescription: a skill\nother: x\n---\nbody\n")
-	fm := parseFrontmatter(path)
-	if fm["name"] != "foo" || fm["description"] != "a skill" {
-		t.Errorf("frontmatter = %v", fm)
 	}
 }
 

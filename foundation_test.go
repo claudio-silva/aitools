@@ -218,7 +218,7 @@ func TestDiscoverRuntimeBinaryOnly(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "srv", manifestName), `{"settings": {"command": "$BINARY"}}`)
 	writeFile(t, filepath.Join(root, "srv", "bin", runtimeBinaryName("srv", runtime.GOOS, runtime.GOARCH)), "x")
-	_, mcps := discover(root, root)
+	_, mcps := discover(root, "", root)
 	if len(mcps) != 1 || mcps[0].Binary == "" {
 		t.Fatalf("mcps = %+v", mcps)
 	}

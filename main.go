@@ -60,7 +60,7 @@ type cliArgs struct {
 	// MCP binaries and manifest versions
 	chooseBinary, noVersionCheck bool
 	// sync
-	outbound, inbound            bool
+	send, receive                bool
 	overwrite, merge, updateMode bool
 	bootstrap, autoUpdate        bool
 	syncSkills, syncMcp          bool
@@ -89,8 +89,8 @@ var boolLong = map[string]func(*cliArgs){
 	"--choose-binary":    func(a *cliArgs) { a.chooseBinary = true },
 	"--no-version-check": func(a *cliArgs) { a.noVersionCheck = true },
 	// sync (direction and mode flags deliberately have no short forms)
-	"--outbound":    func(a *cliArgs) { a.outbound = true },
-	"--inbound":     func(a *cliArgs) { a.inbound = true },
+	"--send":        func(a *cliArgs) { a.send = true },
+	"--receive":     func(a *cliArgs) { a.receive = true },
 	"--overwrite":   func(a *cliArgs) { a.overwrite = true },
 	"--merge":       func(a *cliArgs) { a.merge = true },
 	"--update":      func(a *cliArgs) { a.updateMode = true },
@@ -205,7 +205,7 @@ var commandNames = map[string]bool{
 	"use": true, "install": true, "update": true, "uninstall": true,
 	"list": true, "installed": true, "about": true, "info": true, "show": true,
 	"pull": true, "cache": true, "setup": true, "help": true, "version": true,
-	"self-update": true, "sync": true,
+	"self-update": true, "sync": true, "rules": true,
 }
 
 func validate(args *cliArgs) {
@@ -214,7 +214,10 @@ func validate(args *cliArgs) {
 		return // validateSync checks sync's options
 	}
 	if args.syncFlagsUsed() {
-		die("--outbound, --inbound, --overwrite, --merge, --update, --bootstrap, --auto-update, --sync-*, --*-alias, and --yes apply to sync")
+		die("--send, --receive, --overwrite, --merge, --update, --bootstrap, --auto-update, --sync-*, and --*-alias apply to sync")
+	}
+	if args.yes && cmd != "uninstall" {
+		die("--yes applies to uninstall and sync")
 	}
 	switch cmd {
 	case "use":
@@ -228,6 +231,12 @@ func validate(args *cliArgs) {
 		}
 		return
 	case "cache":
+		return
+	case "rules":
+		if args.scopeGlobal || args.local || args.directory != "" || args.all || args.raw || args.keys ||
+			args.remove || args.showVersion || args.chooseBinary || args.noVersionCheck {
+			die("rules takes only --platform, --dry-run, and --force")
+		}
 		return
 	case "setup":
 		if args.repo != "" || len(args.names) > 0 {
@@ -308,12 +317,11 @@ func probeForeign(name string, args *cliArgs) (skill, mcp bool) {
 			p = project
 		}
 		for _, platform := range platforms {
-			skillsDir, _ := platformPaths(platform, scope, p)
-			if present(filepath.Join(skillsDir, name)) {
-				skill = true
+			for _, dir := range (places{"skill", scope, p}).homes(platform) {
+				skill = skill || present(filepath.Join(dir, name))
 			}
-			if configHasServer(mcpConfigPath(platform, scope, p), name) {
-				mcp = true
+			for _, config := range (places{"mcp", scope, p}).homes(platform) {
+				mcp = mcp || configHasServer(config, name)
 			}
 		}
 	}
@@ -353,6 +361,9 @@ func partitionTools(args *cliArgs, cat *catalog, data *stateData, receipts bool)
 	}
 	var unknown, both []string
 	for _, name := range names {
+		if slug := skillDirName(name); !knownSkills[name] && !knownMcps[name] && knownSkills[slug] {
+			name = slug
+		}
 		inSkill, inMcp := knownSkills[name], knownMcps[name]
 		switch {
 		case inSkill && inMcp:
@@ -396,7 +407,7 @@ func cmdListTools(args *cliArgs, cat *catalog, nameFilter map[string]bool) {
 		fmt.Println(platform)
 		var rows []string
 		for _, skill := range cat.skills {
-			if contains(skill.Platforms, platform) && (len(nameFilter) == 0 || nameFilter[skill.Name]) {
+			if contains(skill.Platforms, platform) && (len(nameFilter) == 0 && !skill.Internal || nameFilter[skill.Name]) {
 				rows = append(rows, skill.Name)
 			}
 		}
@@ -503,17 +514,11 @@ func findMcp(cat *catalog, name string) (*McpServer, bool) {
 }
 
 func tryCatalog(src *Source) (cat *catalog) {
-	defer func() {
-		if r := recover(); r != nil {
-			if ue, ok := r.(*userError); ok {
-				fmt.Fprintf(os.Stderr, "warning: %s\n", ue.msg)
-				cat = nil
-				return
-			}
-			panic(r)
-		}
-	}()
-	return catalogFor(src)
+	if failed := attempt(func() { cat = catalogFor(src) }); failed != nil {
+		warn("%s", failed.msg)
+		return nil
+	}
+	return cat
 }
 
 func selectedScopes(args *cliArgs, def string) []string {
@@ -537,7 +542,7 @@ func selectedPlatforms(values []string) []string {
 	var chosen []string
 	for _, value := range values {
 		for _, part := range strings.Split(value, ",") {
-			name := strings.TrimSpace(part)
+			name := canonicalPlatform(strings.TrimSpace(part))
 			if name == "" {
 				continue
 			}
@@ -830,6 +835,9 @@ func run(argv []string) (code int) {
 	case "cache":
 		cmdCache(args)
 		return 0
+	case "rules":
+		cmdRules(args)
+		return 0
 	case "sync":
 		cmdSync(args)
 		return 0
@@ -864,11 +872,15 @@ func run(argv []string) (code int) {
 		nameFilter := map[string]bool{}
 		for _, n := range args.names {
 			nameFilter[n] = true
+			nameFilter[skillDirName(n)] = true
 		}
 		cmdListTools(args, cat, nameFilter)
 	case "about":
 		cat := catalogFor(requireSource(args.repo))
 		name := args.names[0]
+		if _, ok := findSkill(cat, skillDirName(name)); ok {
+			name = skillDirName(name)
+		}
 		if _, ok := findSkill(cat, name); ok {
 			skillCmdAbout(args, cat, name, data)
 		} else if _, ok := findMcp(cat, name); ok {
@@ -903,6 +915,7 @@ func run(argv []string) (code int) {
 			mcpCmdUninstall(args.with(mcpNames, args.all), cat, mcpNames, data, args.all)
 		}
 	case "update":
+		refreshSources(args, data)
 		var cat *catalog
 		if args.repo != "" {
 			cat = catalogFor(parseSource(args.repo))

@@ -246,7 +246,7 @@ func readBundle(r io.Reader, dir string) *bundleManifest {
 		if !contains([]string{"skill", "mcp", "rule"}, item.Kind) || !contains(platformOrder, item.Platform) || item.Scope != "global" {
 			die("sync bundle: unsupported item %s %s (%s)", item.Kind, item.Name, item.Platform)
 		}
-		if item.Kind != "rule" && !skillNameRe.MatchString(item.Name) {
+		if item.Kind == "skill" && !validSkillName(item.Name) || item.Kind == "mcp" && !mcpNameRe.MatchString(item.Name) {
 			die("sync bundle: invalid tool name %q", item.Name)
 		}
 		for j := range item.Files {

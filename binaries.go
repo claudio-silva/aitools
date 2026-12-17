@@ -536,25 +536,31 @@ func prepareBinary(server *McpServer, args *cliArgs, named bool) bool {
 
 // portableSource makes a recorded source meaningful on another host: a local
 // checkout becomes its origin URL, or "" when it has none (the target then
-// gets updates through sync only).
+// gets updates through sync only). An ssh host alias becomes the real host,
+// because the target's ~/.ssh/config may not define it.
 func portableSource(source string) (out string) {
-	if source == "" || !strings.HasPrefix(source, "/") {
+	if source == "" || strings.HasPrefix(source, "https://") {
 		return source
 	}
-	defer func() {
-		if recover() != nil {
-			out = ""
+	attempt(func() {
+		src := parseSource(source)
+		if src.Kind == "local" {
+			raw, err := exec.Command("git", "-C", source, "remote", "get-url", "origin").Output()
+			if err != nil {
+				return
+			}
+			if src = parseSource(strings.TrimSpace(string(raw))); src.Kind != "remote" {
+				return
+			}
 		}
-	}()
-	raw, err := exec.Command("git", "-C", source, "remote", "get-url", "origin").Output()
-	if err != nil {
-		return ""
-	}
-	src := parseSource(strings.TrimSpace(string(raw)))
-	if src.Kind != "remote" {
-		return ""
-	}
-	return src.URL
+		out = src.URL
+		if m := scpLike.FindStringSubmatch(src.Address); m != nil {
+			if host := sshHostName(m[2]); host != strings.ToLower(m[2]) {
+				out = parseSource(m[1] + "@" + host + ":" + m[3] + strings.TrimPrefix(src.URL, src.Address)).URL
+			}
+		}
+	})
+	return out
 }
 
 func binaryStashDir(name string) string {

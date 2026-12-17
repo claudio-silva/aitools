@@ -18,7 +18,7 @@ import (
 
 type syncArgs struct {
 	endpoint  endpoint
-	outbound  bool
+	send      bool
 	mode      syncMode
 	kinds     []string
 	platforms []string
@@ -31,8 +31,8 @@ type syncArgs struct {
 
 // syncFlagsUsed reports whether any sync-only option is set.
 func (a *cliArgs) syncFlagsUsed() bool {
-	return a.outbound || a.inbound || a.overwrite || a.merge || a.updateMode || a.bootstrap ||
-		a.autoUpdate || a.syncSkills || a.syncMcp || a.syncRules || a.yes ||
+	return a.send || a.receive || a.overwrite || a.merge || a.updateMode || a.bootstrap ||
+		a.autoUpdate || a.syncSkills || a.syncMcp || a.syncRules ||
 		a.listAlias || a.saveAlias != nil || a.deleteAlias != nil
 }
 
@@ -50,7 +50,7 @@ func validateSync(args *cliArgs) *syncArgs {
 	}
 	s := &syncArgs{
 		endpoint:  parseEndpoint(positional[0]),
-		outbound:  args.outbound,
+		send:      args.send,
 		platforms: selectedPlatforms(args.platforms),
 		bootstrap: args.bootstrap,
 		update:    args.autoUpdate,
@@ -58,8 +58,8 @@ func validateSync(args *cliArgs) *syncArgs {
 		force:     args.force,
 		yes:       args.yes,
 	}
-	if args.outbound == args.inbound {
-		die("choose one direction: --outbound (this host to the remote) or --inbound (the remote to this host)")
+	if args.send == args.receive {
+		die("choose one direction: --send (this host to the remote) or --receive (the remote to this host)")
 	}
 	var modes []syncMode
 	if args.overwrite {
@@ -134,10 +134,10 @@ func cmdSync(args *cliArgs) {
 	if peer.UID == 0 {
 		fmt.Printf("connected as root on %s\n", s.endpoint)
 	}
-	if s.outbound {
-		syncOutbound(s, peer)
+	if s.send {
+		syncSend(s, peer)
 	} else {
-		syncInbound(s, peer)
+		syncReceive(s, peer)
 	}
 }
 
@@ -149,7 +149,7 @@ func applyArgs(s *syncArgs) []string {
 	return args
 }
 
-func syncOutbound(s *syncArgs, peer *helloInfo) {
+func syncSend(s *syncArgs, peer *helloInfo) {
 	sel := syncSelection{
 		Kinds: s.kinds, Platforms: s.platforms,
 		Target: runtimeInfo{OS: peer.OS, Arch: peer.Arch, Agents: peer.Agents},
@@ -191,7 +191,7 @@ func syncOutbound(s *syncArgs, peer *helloInfo) {
 	os.Stdout.Write(send("--expect=" + plan.Digest))
 }
 
-func syncInbound(s *syncArgs, peer *helloInfo) {
+func syncReceive(s *syncArgs, peer *helloInfo) {
 	local := localRuntime()
 	args := []string{"export", "--kinds=" + strings.Join(s.kinds, ","),
 		"--target=" + local.OS + "/" + local.Arch, "--agents=" + strings.Join(local.Agents, ",")}

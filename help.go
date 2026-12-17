@@ -45,21 +45,24 @@ const helpText = `usage: aitools <command> [options] [tool...]
 
 The tool manager for AI coding agents.
 
-Tools are skills, MCP servers, and rules (rules through sync only). List,
-install, update, remove, or get information about tools from any compatible Git
-repository, and copy them between machines.
+Tools are skills, MCP servers, and global agent rules.
+List, install, update, remove, or get information about tools from any
+compatible Git repository, and copy them between machines.
 
 Commands:
   use [<repo>]           Show or set the default source repository.
   install [tool...]      Install tools.
-  update [tool...]       Reinstall tools whose repository copy is newer.
+  update [tool...]       Check the repositories, and update installed tools.
   uninstall [tool...]    Remove installed tools.
   list [tool...]         List tools in the source repository, by platform.
   installed [tool...]    List tools installed on each platform.
   about|info|show <tool> Show information about a tool.
   pull                   Refresh the source repository snapshot.
   cache                  List or delete cached repository snapshots.
-  sync <host|alias>      Copy managed tools and rules to or from another host.
+  rules [link|copy|unlink]
+                         Share one global rules file between all your agents.
+  sync <host|alias>      Copy managed tools and global rules to or from another
+                         host.
   setup                  Install or remove the aitools command itself.
   self-update [version]  Update aitools to the latest or a given release.
   version                Show the aitools version (also --version, -v).
@@ -70,8 +73,8 @@ Commands:
   -l, --local            Project directories.
   -C, --directory DIR    Project directory for --local. Default: current
                          directory.
-  -p, --platform NAME    cursor, codex, claude-code, devin, agy (Antigravity),
-                         or grok. Repeat the flag, or separate names with
+  -p, --platform NAME    codex, claude-code, devin, agy (Antigravity), or grok
+                         (Grok Build). Repeat the flag, or separate names with
                          commas. Default: every platform the tool supports.
   -a, --all              Every tool, instead of naming them.
   -n, --dry-run          Show what would change, without changing anything.
@@ -88,6 +91,9 @@ Repository sources:
     @bb/owner/repo                 bitbucket.org
     @gl/group/repo                 gitlab.com
     https://github.com/owner/repo  full URLs
+    git@host:owner/repo            any Git server, or a ~/.ssh/config alias
+    owner/repo#ref                 a branch, tag, or commit
+    owner/repo/dir                 one directory of the repository
     ./path or /path                local directories
 
 Examples:
@@ -109,13 +115,13 @@ const (
                          with --local to use both.
   -l, --local            Project directories.
 ` + optDirectory
-	optPlatform = `  -p, --platform NAME    cursor, codex, claude-code, devin, agy (Antigravity),
-                         or grok. Repeat the flag, or separate names with
+	optPlatform = `  -p, --platform NAME    codex, claude-code, devin, agy (Antigravity), or grok
+                         (Grok Build). Repeat the flag, or separate names with
                          commas. Default: every platform the tool supports;
                          agy and grok only when their agent is installed.
 `
-	optPlatformFilter = `  -p, --platform NAME    Only these platforms: cursor, codex, claude-code,
-                         devin, agy, or grok. Repeat the flag, or separate
+	optPlatformFilter = `  -p, --platform NAME    Only these platforms: codex, claude-code, devin,
+                         agy, or grok. Repeat the flag, or separate
                          names with commas.
 `
 	optNoVersionCheck = `  --no-version-check     Use a repository whose aitools.json was written for a
@@ -136,6 +142,8 @@ const (
   ◉ installed by aitools
   ◎ installed by other means
   ▲ installed by aitools, with an update available
+`
+	elsewhereSymbol = `  + found in a location of another agent
 `
 )
 
@@ -170,8 +178,7 @@ Install locations:
 
   Skills
   Platform      Global                    Local
-  cursor        ~/.cursor/skills          .cursor/skills
-  codex         $CODEX_HOME/skills        .agents/skills
+  codex         $CODEX_HOME/skills        .agents/skills or .codex/skills
   claude-code   ~/.claude/skills          .claude/skills
   devin         ~/.config/devin/skills    .devin/skills
   agy           ~/.gemini/config/skills   .agents/skills
@@ -179,15 +186,20 @@ Install locations:
 
   MCP configs
   Platform      Global                            Local
-  cursor        ~/.cursor/mcp.json                .cursor/mcp.json
   codex         $CODEX_HOME/config.toml           .codex/config.toml
   claude-code   ~/.claude.json                    .mcp.json
   devin         ~/.config/devin/mcp_config.json   .devin/mcp_config.json
   agy           ~/.gemini/config/mcp_config.json  .agents/mcp_config.json
   grok          $GROK_HOME/config.toml            .grok/config.toml
+  grok, with    ~/.cursor/mcp.json                .cursor/mcp.json
+  desktop app
 
   $CODEX_HOME defaults to ~/.codex, $GROK_HOME to ~/.grok. Binaries of MCP
   servers go to ~/bin or ~/.local/bin.
+
+  Agents also read each other's locations. Where an agent has two, aitools uses
+  the one that the fewest other agents read. It lists the other agents that will
+  find the tool.
 
 Examples:
   aitools install --all
@@ -198,9 +210,10 @@ Examples:
 `,
 	"update": `usage: aitools update [<repo>] [<tool>...] [options]
 
-Reinstall installed tools whose repository copy is newer. Without tool names,
-every outdated install is updated. Remote repositories are not checked for
-changes; run 'aitools pull' first.
+Reinstall installed tools that changed in their repository. Without tool names,
+every outdated install is updated. Remote repositories are checked for changes
+first; when one cannot be reached, its cached copy is used. Local directories
+are used as they are: run 'aitools pull' first to git pull them.
 
 Options:
 ` + optScope + optPlatformFilter + `  -a, --all              Update every outdated install, as without tool names.
@@ -214,6 +227,7 @@ The previous versions of the files the last run changed are kept in
 
 Examples:
   aitools update
+  aitools update ./my-tools
   aitools update imagen
   aitools update imagen --keys
 `,
@@ -223,16 +237,21 @@ usage: aitools uninstall [<repo>] --all [options]
 Remove tools that aitools installed. The files the last run removed are kept in
 ~/.local/state/aitools/trash.
 
+Without --platform, a tool is removed for every agent. With it, other agents
+that load the tool from the location being cleared get their own copy first. If
+one of them cannot keep the tool, aitools asks before continuing.
+
 Options:
 ` + optScope + optPlatformFilter + `  -a, --all              Remove every recorded install in the selected scope and
                          platforms.
 ` + optDryRun + `  -f, --force            Also remove copies that aitools did not install, and
                          rewrite JSON configs that contain comments (the
                          comments are lost).
+  --yes                  Do not ask when other agents lose a tool.
 ` + optNoVersionCheck + optHelp + `
 Examples:
   aitools uninstall auto-routing
-  aitools uninstall imagen -p cursor
+  aitools uninstall imagen -p codex
   aitools uninstall --all --dry-run
 `,
 	"list": `usage: aitools list [<repo>] [<tool>...] [options]
@@ -243,7 +262,7 @@ Options:
 ` + optPlatformFilter + optNoVersionCheck + optHelp + `
 Examples:
   aitools list
-  aitools list @gh/owner/repo --platform cursor
+  aitools list @gh/owner/repo --platform codex
 `,
 	"installed": `usage: aitools installed [<tool>...] [options]
 
@@ -256,7 +275,7 @@ Options:
 ` + optDirectory + optPlatformFilter + `  --version              Append each tool's version: vYYMMDDHHmm, the
                          modification time of its newest file.
 ` + optNoVersionCheck + optHelp + `
-` + symbols + `
+` + symbols + elsewhereSymbol + `
 Examples:
   aitools installed
   aitools installed --version
@@ -277,6 +296,7 @@ Examples:
 
 Refresh the source repository: git pull for a local clone, a new download for a
 remote repository. Run 'aitools update' afterwards to update installed tools.
+For remote repositories, 'aitools update' alone is enough.
 
 Options:
 ` + optHelp + `
@@ -317,20 +337,53 @@ Examples:
   aitools self-update
   aitools self-update 0.3.0
 `,
+	"rules": `usage: aitools rules
+usage: aitools rules link [<file>] [options]
+usage: aitools rules copy [<file>] [options]
+usage: aitools rules unlink [options]
+
+Share one global rules file (such as ~/.claude/CLAUDE.md) between your agents.
+Without an action, show the central file and the state of each agent's file.
+
+Actions:
+  link                   Make each agent's file a symbolic link to <file>.
+  copy                   Make each agent's file a copy of <file>. Links are
+                         replaced with copies. Run it again after editing
+                         <file>.
+  unlink                 Delete the links to the central file. The central file
+                         and any copies are kept.
+
+<file> is ~/AGENTS.md until you name another one, which is then remembered.
+
+Options:
+  -p, --platform NAME    Only these agents: codex, claude-code, devin, agy, or
+                         grok. Default: the installed ones. Grok also reads
+                         Claude Code's, so it is skipped when both are
+                         installed, unless named.
+` + optDryRun + `  -f, --force            Replace files whose content is different from the
+                         central file.
+` + optHelp + `
+Examples:
+  aitools rules
+  aitools rules link
+  aitools rules link ~/agent-rules.md
+  aitools rules copy -p codex,devin
+`,
 	"sync": `usage: aitools sync <host> <direction> <mode> [options]
 usage: aitools sync <alias> [options]
 usage: aitools sync --list-alias
 usage: aitools sync --delete-alias <alias>
 
-Copy managed skills and MCP servers, and rules files, to or from another host
-over ssh. The plan is shown before anything changes.
+Copy managed skills, managed MCP servers, and global agent rules (such as
+~/.claude/CLAUDE.md) to or from another host over ssh. The plan is shown before
+anything changes.
 
 <host> is [user@]host[:port], or [user@][ipv6]:port. Host names and other
 settings from ~/.ssh/config apply.
 
 Direction (one is required):
-  --outbound             Copy from this host to <host>.
-  --inbound              Copy from <host> to this host.
+  --send                 Copy from this host to <host>.
+  --receive              Copy from <host> to this host.
 
 Mode (one is required):
   --overwrite            Mirror: install, replace, and remove managed items so
@@ -342,7 +395,7 @@ Mode (one is required):
 Options:
   --sync-skills          Sync skills.
   --sync-mcp             Sync MCP servers.
-  --sync-rules           Sync rules files. Without any of these three options,
+  --sync-rules           Sync global rules. Without any of these three options,
                          all kinds are synced.
   -p, --platform NAME    Only these platforms. Repeat the flag, or separate
                          names with commas. Only platforms whose agent is
@@ -364,9 +417,9 @@ Aliases:
   Options given with an alias replace the saved ones.
 
 Examples:
-  aitools sync dev@devbox.example.com --outbound --merge --dry-run
-  aitools sync devbox --inbound --overwrite --sync-skills -p codex
-  aitools sync devbox --outbound --merge --save-alias dev
+  aitools sync dev@devbox.example.com --send --merge --dry-run
+  aitools sync devbox --receive --overwrite --sync-skills -p codex
+  aitools sync devbox --send --merge --save-alias dev
   aitools sync dev
 `,
 	"version": `usage: aitools version
@@ -379,7 +432,7 @@ Options:
 
 var helpHeadings = map[string]bool{
 	"Commands:": true, "Options:": true, "Examples:": true, "Repository sources:": true,
-	"Install locations:": true, "Symbols:": true, "Aliases:": true,
+	"Install locations:": true, "Symbols:": true, "Aliases:": true, "Actions:": true,
 	"Direction (one is required):": true, "Mode (one is required):": true,
 }
 

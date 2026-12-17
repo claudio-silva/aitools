@@ -41,14 +41,14 @@ func toSlice(v any, rel, key string) []any {
 	return s
 }
 
+// mcpConfigPath is where an agent's MCP servers go. Where an agent reads
+// several configs, this is the preferred one; overlap.go knows the others.
 func mcpConfigPath(platform, scope, project string) string {
 	if scope == "local" {
 		if project == "" {
 			die("local scope needs a project directory")
 		}
 		switch platform {
-		case "cursor":
-			return filepath.Join(project, ".cursor", "mcp.json")
 		case "codex":
 			return filepath.Join(project, ".codex", "config.toml")
 		case "claude-code":
@@ -58,13 +58,11 @@ func mcpConfigPath(platform, scope, project string) string {
 		case "agy":
 			return filepath.Join(project, ".agents", "mcp_config.json")
 		case "grok":
-			return filepath.Join(project, ".grok", "config.toml")
+			return grokMcpConfigs(filepath.Join(project, ".grok"), project)[0]
 		}
 		die("unknown platform %q", platform)
 	}
 	switch platform {
-	case "cursor":
-		return filepath.Join(homeDir(), ".cursor", "mcp.json")
 	case "codex":
 		return filepath.Join(codexHome(), "config.toml")
 	case "claude-code":
@@ -74,7 +72,7 @@ func mcpConfigPath(platform, scope, project string) string {
 	case "agy":
 		return filepath.Join(agyHome(), "mcp_config.json")
 	case "grok":
-		return filepath.Join(grokHome(), "config.toml")
+		return grokMcpConfigs(grokHome(), homeDir())[0]
 	}
 	die("unknown platform %q", platform)
 	return ""
@@ -371,6 +369,16 @@ func jsonServers(path string) map[string]any {
 		die("%s: mcpServers must be an object", display(path))
 	}
 	return obj
+}
+
+func serverNames(path string) []string {
+	if !exists(path) {
+		return nil
+	}
+	if strings.HasSuffix(path, ".toml") {
+		return tomlServerNames(readFile(path))
+	}
+	return sortedKeys(jsonServers(path))
 }
 
 func configHasServer(path, name string) bool {
@@ -739,6 +747,8 @@ func recordMcpInstall(data *stateData, server *McpServer, target Target, config,
 		BinaryPath: resolveOrEmpty(binary),
 		ServerDir:  payloadDir,
 		Source:     server.Source,
+
+		Fingerprint: mcpFingerprint(server),
 	})
 }
 
@@ -871,6 +881,7 @@ func mcpCmdInstall(args *cliArgs, cat *catalog, names []string, data *stateData,
 		destinations   []struct {
 			target Target
 			config string
+			old    string // the recorded config
 		}
 	}
 	var jobs []job
@@ -887,19 +898,29 @@ func mcpCmdInstall(args *cliArgs, cat *catalog, names []string, data *stateData,
 		}
 		j.payloadForeign = guardForeignMcpDests(data, c.server.Binary, j.dest, j.payload, args.force)
 		for _, scope := range scopes {
+			pl := places{"mcp", scope, project}
 			for _, platform := range c.platforms {
 				target := makeTarget(platform, scope, project, c.server.Name)
-				config := mcpConfigPath(platform, scope, project)
-				guardJSONComments(config)
 				current := findEntry(data.Installs, target.key(c.server.Name), "mcp")
-				if configHasServer(config, c.server.Name) && current == nil && !args.force {
+				old, config := "", pl.best(platform, c.platforms)
+				if current != nil {
+					old = pl.current(data, c.server.Name, platform)
+					if pl.settled(platform, old) {
+						config = old
+					}
+					guardJSONComments(old)
+				}
+				guardJSONComments(config)
+				ours := old != "" && samePlace(config, old) || hasPlace(data.cursorCopiesOf("mcp", target.key(c.server.Name)), config)
+				if configHasServer(config, c.server.Name) && !ours && !args.force {
 					die("%s already exists in %s and was not installed by this tool",
 						c.server.Name, display(config))
 				}
 				j.destinations = append(j.destinations, struct {
 					target Target
 					config string
-				}{target, config})
+					old    string
+				}{target, config, old})
 			}
 		}
 		jobs = append(jobs, j)
@@ -908,6 +929,8 @@ func mcpCmdInstall(args *cliArgs, cat *catalog, names []string, data *stateData,
 	if args.dryRun {
 		fmt.Println("dry-run: no files will be changed")
 	}
+	var also spread
+	var restart []string
 	for _, j := range jobs {
 		settings := resolveSettings(j.server, j.dest, j.payload, raw, args.dryRun, nil)
 		verb := "installed"
@@ -938,8 +961,37 @@ func mcpCmdInstall(args *cliArgs, cat *catalog, names []string, data *stateData,
 				recordMcpInstall(data, j.server, d.target, d.config, j.dest, j.payload)
 				saveState(data)
 			}
+			if d.old != "" {
+				restart = append(restart, j.server.Name)
+			}
+		}
+		var chosen []string
+		for _, d := range j.destinations {
+			chosen = append(chosen, d.target.Platform)
+		}
+		for _, d := range j.destinations {
+			pl := places{"mcp", d.target.Scope, project}
+			var old []string
+			if d.old != "" {
+				old = []string{d.old}
+			}
+			pl.retire(data, j.server.Name, d.target.Platform, old, j.server.Platforms, chosen, args.dryRun)
+			also.installed(pl, data, j.server.Name, d.config, chosen)
 		}
 		printMessage(j.server)
+	}
+	also.print()
+	if !args.dryRun {
+		printRestart(restart)
+	}
+}
+
+// printRestart reminds the user that running agents keep the MCP servers they
+// started. aitools leaves those alone: each belongs to an agent session.
+func printRestart(servers []string) {
+	if servers = uniqueStrings(servers); len(servers) > 0 {
+		fmt.Printf("note: agent sessions that are already running keep using the previous version of %s; reconnect %s or restart those sessions\n",
+			joinAnd(servers), are(len(servers), "it", "them"))
 	}
 }
 
@@ -988,17 +1040,19 @@ func mcpCmdUninstall(args *cliArgs, cat *catalog, names []string, data *stateDat
 		for _, name := range names {
 			server := byName[name]
 			platforms := platformOrder
-			if server != nil {
-				platforms = platformsForMcp(server, platformFilter, true)
-			} else if platformFilter != nil {
+			if platformFilter != nil {
 				platforms = platformFilter
+				if server != nil {
+					platforms = platformsForMcp(server, platformFilter, true)
+				}
 			}
-			matched := false
+			matched, explained := false, false
 			for _, scope := range scopes {
 				p := ""
 				if scope == "local" {
 					p = project
 				}
+				pl := places{"mcp", scope, p}
 				for _, platform := range platforms {
 					target := makeTarget(platform, scope, project, name)
 					config := mcpConfigPath(platform, scope, p)
@@ -1011,10 +1065,12 @@ func mcpCmdUninstall(args *cliArgs, cat *catalog, names []string, data *stateDat
 						// that is removed — any binary or payload is left alone.
 						selected = append(selected, selection{name, target, config, "", ""})
 						matched = true
+					} else if platformFilter != nil && pl.explainAbsent(data, name, platform) {
+						explained = true
 					}
 				}
 			}
-			if !matched {
+			if !matched && !explained {
 				fmt.Printf("%s is not installed\n", name)
 			}
 		}
@@ -1032,8 +1088,26 @@ func mcpCmdUninstall(args *cliArgs, cat *catalog, names []string, data *stateDat
 		skipKeys[s.target.key(s.name)] = true
 		guardJSONComments(s.config)
 	}
+	var tools []leavingTool
+	for _, s := range selected {
+		var supported []string
+		if server := byName[s.name]; server != nil {
+			supported = server.Platforms
+		}
+		tools = addLeaving(tools, data, places{"mcp", s.target.Scope, s.target.Project}, s.name, s.target.Platform, s.config, platformFilter, supported)
+	}
+	removals := planRemovals(data, tools)
+	for _, r := range removals {
+		for _, place := range r.gone {
+			guardJSONComments(place)
+		}
+	}
+	confirmLosses(removals, args)
 	if args.dryRun {
 		fmt.Println("dry-run: no files will be changed")
+	}
+	for _, r := range removals {
+		r.keep(data, args.dryRun)
 	}
 	for _, s := range selected {
 		verb := "uninstalled"
@@ -1077,19 +1151,26 @@ func mcpCmdUninstall(args *cliArgs, cat *catalog, names []string, data *stateDat
 				}
 			}
 		}
+		dropInstall(data, s.name, s.target, "mcp")
 		if !args.dryRun {
-			dropInstall(data, s.name, s.target, "mcp")
 			saveState(data)
 		}
 	}
+	finishRemovals(data, removals, args.dryRun)
 }
 
-// mcpIsNewer reports whether the source copy is newer than the install.
+// mcpIsNewer reports whether the repository's server should replace the
+// install. Without a fingerprint (see skillIsNewer), file times decide.
 func mcpIsNewer(server *McpServer, dest, payload, config string, entry *installEntry) bool {
 	if !configHasServer(config, server.Name) {
 		return false
 	}
-	if server.Binary != "" {
+	// a server whose binary is not settled cannot be compared
+	known := entry != nil && entry.Fingerprint != "" && (server.Binary != "" || !server.NeedsBinary)
+	if known && entry.Fingerprint != mcpFingerprint(server) {
+		return true
+	}
+	if server.Binary != "" && !known {
 		if destSt, err := os.Stat(dest); err == nil {
 			if srcSt, err := os.Stat(server.Binary); err == nil && srcSt.ModTime().After(destSt.ModTime()) {
 				return true
@@ -1100,7 +1181,7 @@ func mcpIsNewer(server *McpServer, dest, payload, config string, entry *installE
 		for _, p := range expandMcpFiles(server, payload) {
 			st, err := os.Stat(p.dest)
 			srcSt, srcErr := os.Stat(p.src)
-			if err != nil || (srcErr == nil && srcSt.ModTime().After(st.ModTime())) {
+			if err != nil || (!known && srcErr == nil && srcSt.ModTime().After(st.ModTime())) {
 				return true
 			}
 		}
@@ -1148,6 +1229,7 @@ func mcpCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData, 
 		dest     string
 		payload  string
 		keysOnly bool
+		to       string // the config to write, when it is another one
 	}
 	var outdated []outdatedJob
 	var current []struct {
@@ -1192,9 +1274,18 @@ func mcpCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData, 
 			}
 		}
 		for _, scope := range scopes {
+			pl := places{"mcp", scope, project}
 			for _, platform := range platforms {
 				target := makeTarget(platform, scope, project, server.Name)
-				config := mcpConfigPath(platform, scope, project)
+				config := pl.current(data, server.Name, platform)
+				to := config
+				if !pl.settled(platform, config) {
+					// stay where it is if another server has its name there
+					better := pl.best(platform, platforms)
+					if args.force || !configHasServer(better, server.Name) || hasPlace(data.cursorCopiesOf("mcp", target.key(server.Name)), better) {
+						to = better
+					}
+				}
 				entry := findEntry(data.Installs, target.key(server.Name), "mcp")
 				// A recorded install whose config entry was deleted outside
 				// aitools is restored.
@@ -1203,15 +1294,16 @@ func mcpCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData, 
 					continue
 				}
 				installedNames[server.Name] = true
-				if missing || args.chooseBinary || mcpIsNewer(server, dest, payload, config, entry) {
+				moving := !samePlace(to, config) || len(data.cursorCopiesOf("mcp", target.key(server.Name))) > 0
+				if missing || moving || args.chooseBinary || mcpIsNewer(server, dest, payload, config, entry) {
 					// update never deletes foreign files either: config entries
 					// may be adopted, but an unrecorded binary/payload path aborts
 					guardForeignMcpDests(data, server.Binary, dest, payload, false)
-					outdated = append(outdated, outdatedJob{server, target, config, dest, payload, false})
+					outdated = append(outdated, outdatedJob{server, target, config, dest, payload, false, to})
 				} else if args.keys && hasSecrets {
 					// --keys: rewrite the config entry to re-resolve secrets
 					// even though nothing else about the install is outdated.
-					outdated = append(outdated, outdatedJob{server, target, config, dest, payload, true})
+					outdated = append(outdated, outdatedJob{server, target, config, dest, payload, true, config})
 				} else if len(names) > 0 {
 					current = append(current, struct {
 						server *McpServer
@@ -1241,6 +1333,7 @@ func mcpCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData, 
 
 	for _, j := range outdated {
 		guardJSONComments(j.config)
+		guardJSONComments(j.to)
 	}
 	if args.dryRun {
 		fmt.Println("dry-run: no files will be changed")
@@ -1277,6 +1370,7 @@ func mcpCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData, 
 	}
 	copied := map[string]bool{}
 	messaged := map[string]bool{}
+	var restart []string
 	for _, j := range outdated {
 		verb := "updated"
 		if args.dryRun {
@@ -1295,13 +1389,14 @@ func mcpCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData, 
 			if !args.dryRun {
 				writeServer(j.config, j.server.Name, settingsByName[j.server.Name])
 			}
+			restart = append(restart, j.server.Name)
 			continue
 		}
-		fmt.Printf("    remove %s %s\n", display(j.config), j.server.Name)
-		if !args.dryRun {
-			removeServer(j.config, j.server.Name)
-			dropInstall(data, j.server.Name, j.target, "mcp")
-			saveState(data)
+		restart = append(restart, j.server.Name)
+		if samePlace(j.to, j.config) {
+			fmt.Printf("    rewrite %s in %s\n", j.server.Name, display(j.config))
+		} else {
+			fmt.Printf("    move %s from %s to %s\n", j.server.Name, display(j.config), display(j.to))
 		}
 		if !copied[j.server.Name] {
 			if j.dest != "" {
@@ -1313,14 +1408,19 @@ func mcpCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData, 
 			copied[j.server.Name] = true
 		}
 		if !args.dryRun {
-			writeServer(j.config, j.server.Name, settingsByName[j.server.Name])
-			recordMcpInstall(data, j.server, j.target, j.config, j.dest, j.payload)
+			writeServer(j.to, j.server.Name, settingsByName[j.server.Name])
+			recordMcpInstall(data, j.server, j.target, j.to, j.dest, j.payload)
 			saveState(data)
 		}
+		pl := places{"mcp", j.target.Scope, project}
+		pl.retire(data, j.server.Name, j.target.Platform, []string{j.config}, j.server.Platforms, []string{j.target.Platform}, args.dryRun)
 		if !messaged[j.server.Name] {
 			printMessage(j.server)
 			messaged[j.server.Name] = true
 		}
+	}
+	if !args.dryRun {
+		printRestart(restart)
 	}
 	return true
 }
@@ -1342,7 +1442,7 @@ func mcpInstallStatus(server *McpServer, data *stateData) [][3]string {
 			if scope == "local" {
 				p = project
 			}
-			config := mcpConfigPath(platform, scope, p)
+			config := places{"mcp", scope, p}.current(data, server.Name, platform)
 			if !configHasServer(config, server.Name) {
 				continue
 			}
@@ -1422,14 +1522,8 @@ func collectInstalledMcps(args *cliArgs, cat *catalog, names []string, data *sta
 			config := mcpConfigPath(platform, scope, scopeProject)
 			group := installedGroup{Scope: scope, Platform: platform, Location: config}
 			groups = append(groups, group)
-			var onDisk []string
-			if exists(config) {
-				if strings.HasSuffix(config, ".toml") {
-					onDisk = tomlServerNames(readFile(config))
-				} else {
-					onDisk = sortedKeys(jsonServers(config))
-				}
-			}
+			pl := places{"mcp", scope, scopeProject}
+			onDisk := serverNames(config)
 			var recorded []installEntry
 			for i := range data.Installs {
 				e := &data.Installs[i]
@@ -1447,6 +1541,9 @@ func collectInstalledMcps(args *cliArgs, cat *catalog, names []string, data *sta
 			}
 			for _, e := range recorded {
 				nameSet[e.Name] = true
+				if !samePlace(e.ConfigPath, config) && pl.holds(e.ConfigPath, e.Name) {
+					onDisk = append(onDisk, e.Name)
+				}
 			}
 			var all []string
 			for n := range nameSet {
@@ -1462,6 +1559,7 @@ func collectInstalledMcps(args *cliArgs, cat *catalog, names []string, data *sta
 				}
 				all = filtered
 			}
+			groups[len(groups)-1].Rows = pl.elsewhere(platform, config, all, nameFilter)
 			if len(all) == 0 {
 				continue
 			}
@@ -1493,9 +1591,12 @@ func collectInstalledMcps(args *cliArgs, cat *catalog, names []string, data *sta
 					entryPtr = &e
 				}
 				if inRepo && hasEntry {
-					newer = mcpIsNewer(repo, dest, payload, config, entryPtr)
+					newer = mcpIsNewer(repo, dest, payload, pl.current(data, name, platform), entryPtr)
 				}
 				var notes []string
+				if hasEntry && !samePlace(entry.ConfigPath, config) {
+					notes = append(notes, "in "+display(pl.named(platform, entry.ConfigPath)))
+				}
 				if hasEntry && !onDiskSet[name] {
 					notes = append(notes, "missing from config; update restores it")
 				}
@@ -1522,7 +1623,7 @@ func collectInstalledMcps(args *cliArgs, cat *catalog, names []string, data *sta
 					if newer && inRepo {
 						repoVersion := formatVersion(mcpRepoMtime(repo))
 						if version != "" {
-							version = version + " < " + repoVersion
+							version = laterVersion(version, repoVersion)
 						} else {
 							version = " - " + repoVersion
 						}
@@ -1534,6 +1635,7 @@ func collectInstalledMcps(args *cliArgs, cat *catalog, names []string, data *sta
 				}
 				group.Rows = append(group.Rows, fmt.Sprintf("%s %s%s%s", mark, name, version, suffix))
 			}
+			group.Rows = append(group.Rows, groups[len(groups)-1].Rows...)
 			groups[len(groups)-1] = group
 		}
 	}

@@ -43,15 +43,15 @@ func ruleArtifacts(platform string) []ruleArtifact {
 		}
 	case "devin":
 		return []ruleArtifact{file("AGENTS.md", filepath.Join(h, ".config", "devin", "AGENTS.md"))}
-	case "cursor":
-		return []ruleArtifact{tree("rules", filepath.Join(h, ".cursor", "rules"))}
 	case "grok":
 		g := grokHome()
 		var out []ruleArtifact
 		for _, name := range []string{"AGENTS.md", "Agents.md", "AGENT.md", "CLAUDE.md", "Claude.md", "CLAUDE.local.md"} {
 			out = append(out, file(name, filepath.Join(g, name)))
 		}
-		return append(out, tree("rules", filepath.Join(g, "rules")))
+		// the desktop app keeps its rules in the folder it had as Cursor, and
+		// the terminal agent reads them too
+		return append(out, tree("rules", filepath.Join(g, "rules")), tree("cursor-rules", filepath.Join(h, ".cursor", "rules")))
 	}
 	return nil
 }
@@ -112,6 +112,11 @@ func loadRules() *rulesState {
 	}
 	if err := json.Unmarshal(raw, st); err != nil || st.Version != 1 {
 		die("%s: unrecognized rules record", display(rulesFile()))
+	}
+	for i := range st.Rules {
+		if r := &st.Rules[i]; r.Platform == formerCursor {
+			r.Platform, r.Artifact = "grok", "grok:cursor-rules"
+		}
 	}
 	return st
 }

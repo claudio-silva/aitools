@@ -10,7 +10,7 @@ import (
 // config.json by --save-alias. It stays on this host: sync never copies it.
 type syncAlias struct {
 	Host       string   `json:"host"`
-	Direction  string   `json:"direction"` // outbound or inbound
+	Direction  string   `json:"direction"` // send or receive
 	Mode       string   `json:"mode"`
 	Kinds      []string `json:"kinds,omitempty"`     // empty: all
 	Platforms  []string `json:"platforms,omitempty"` // empty: all
@@ -48,15 +48,15 @@ func expandAlias(args *cliArgs) {
 	name := args.names[0]
 	alias, ok := loadConfig().SyncAliases[name]
 	if !ok {
-		bare := !args.outbound && !args.inbound && !args.overwrite && !args.merge && !args.updateMode
+		bare := !args.send && !args.receive && !args.overwrite && !args.merge && !args.updateMode
 		if bare && aliasNameRe.MatchString(name) {
 			die("no sync alias named %s (see aitools sync --list-alias); to sync with a host of that name, add a direction and a mode", name)
 		}
 		return
 	}
 	args.names = []string{alias.Host}
-	if !args.outbound && !args.inbound {
-		args.outbound, args.inbound = alias.Direction == "outbound", alias.Direction == "inbound"
+	if !args.send && !args.receive {
+		args.send, args.receive = alias.Direction == "send", alias.Direction == "receive"
 	}
 	if !args.overwrite && !args.merge && !args.updateMode {
 		mode := syncMode(alias.Mode)
@@ -123,10 +123,10 @@ func saveSyncAlias(args *cliArgs, name string) {
 		die("--dry-run, --force, and --yes are not saved in an alias; add them when you run aitools sync %s", name)
 	}
 	s := validateSync(args)
-	alias := syncAlias{Host: s.endpoint.String(), Direction: "inbound", Mode: string(s.mode), Platforms: s.platforms,
+	alias := syncAlias{Host: s.endpoint.String(), Direction: "receive", Mode: string(s.mode), Platforms: s.platforms,
 		Bootstrap: s.bootstrap, AutoUpdate: s.update}
-	if s.outbound {
-		alias.Direction = "outbound"
+	if s.send {
+		alias.Direction = "send"
 	}
 	if args.syncSkills || args.syncMcp || args.syncRules {
 		alias.Kinds = s.kinds

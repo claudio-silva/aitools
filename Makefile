@@ -31,14 +31,22 @@ dist/aitools-%: $(SOURCES)
 		$(GO) build -ldflags "$(LDFLAGS)" -o $@ .
 
 # Tag v$(VERSION) on the pushed HEAD and publish the GitHub release that
-# install.sh downloads from.
-release: test
+# install.sh downloads from, with the notes in release-notes/v$(VERSION).md.
+# Stops unless everything is committed and pushed, so that the tag points at
+# the code the binaries are built from.
+release: release-check test
 	rm -rf dist
 	$(MAKE) dist
 	gh release create v$(VERSION) dist/aitools-* dist/checksums.txt \
-		--title "aitools $(VERSION)" --generate-notes --target $$(git rev-parse HEAD)
+		--title "aitools $(VERSION)" --notes-file release-notes/v$(VERSION).md --target $$(git rev-parse HEAD)
+
+release-check:
+	@test -f release-notes/v$(VERSION).md || { echo "release-notes/v$(VERSION).md is missing"; exit 1; }
+	@test -z "$$(git status --porcelain)" || { echo "there are uncommitted changes:"; git status --short; exit 1; }
+	@git fetch -q && test "$$(git rev-parse HEAD)" = "$$(git rev-parse @{upstream})" || \
+		{ echo "HEAD is not the same commit as the pushed branch; push or pull first"; exit 1; }
 
 clean:
 	rm -rf dist
 
-.PHONY: dist install test fmt release clean
+.PHONY: dist install test fmt release release-check clean

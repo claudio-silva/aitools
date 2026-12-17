@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path"
 	"path/filepath"
@@ -15,16 +14,8 @@ import (
 // repository root it can describe any tool by name.
 const manifestName = "aitools.json"
 
-// skillContainers are searched for skills, as `npx skills` does: a skill is a
-// directory holding SKILL.md, up to containerDepth levels below a container.
-var skillContainers = []string{
-	"skills", "skills/.curated", "skills/.experimental", "skills/.system",
-	".agents/skills", ".claude/skills",
-}
-
-const containerDepth = 3
-
-var skillNameRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+// mcpNameRe is the form of MCP server names.
+var mcpNameRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 // walkSkipDirs are never searched for tools.
 var walkSkipDirs = map[string]bool{"node_modules": true, "vendor": true}
@@ -36,34 +27,22 @@ type repoManifest struct {
 	mcps    map[string]map[string]any
 }
 
-// discover finds every skill and MCP server in a repository.
-func discover(root, srcURL string) ([]Skill, []*McpServer) {
+// discover finds every skill and MCP server in a repository, or in its
+// subdirectory sub when that is not "".
+func discover(root, sub, srcURL string) ([]Skill, []*McpServer) {
 	repo := loadRepoManifest(root)
-	skillDirs := findSkillDirs(root)
+	search := filepath.Join(root, filepath.FromSlash(sub))
+	if !isDir(search) || !isInside(resolve(search), resolve(root)) {
+		die("%s: no directory %s in the repository", srcURL, sub)
+	}
 
 	var skills []Skill
-	names := map[string]string{}
+	names := map[string]bool{}
 	isSkillDir := map[string]bool{}
-	for _, dir := range skillDirs {
+	for _, found := range findSkills(root, search) {
+		name, dir := found.name, found.dir
+		names[name] = true
 		isSkillDir[dir] = true
-		skillMD := filepath.Join(dir, "SKILL.md")
-		meta := parseFrontmatter(skillMD)
-		name := meta["name"]
-		if name == "" || meta["description"] == "" {
-			warn("%s: frontmatter needs name and description; skipped", relIn(root, skillMD))
-			continue
-		}
-		if !skillNameRe.MatchString(name) {
-			warn("%s: name %q must be lowercase letters, digits, and hyphens; skipped", relIn(root, skillMD), name)
-			continue
-		}
-		if problem := frontmatterProblem(skillMD); problem != "" {
-			warn("%s: %s; other installers (e.g. npx skills) will skip this skill", relIn(root, skillMD), problem)
-		}
-		if prev, dup := names[name]; dup {
-			die("duplicate skill name %s: %s and %s", name, relIn(root, prev), relIn(root, dir))
-		}
-		names[name] = dir
 
 		m := manifest{}
 		local := filepath.Join(dir, manifestName)
@@ -90,11 +69,11 @@ func discover(root, srcURL string) ([]Skill, []*McpServer) {
 		}
 		skills = append(skills, Skill{
 			Name: name, Path: dir, Platforms: platforms, Manifest: m,
-			Root: root, Source: srcURL,
+			Root: root, Source: srcURL, File: filepath.Base(found.file), Internal: found.meta.internal,
 		})
 	}
-	for name := range repo.skills {
-		if _, ok := names[name]; !ok {
+	for _, name := range sortedKeys(repo.skills) {
+		if !names[name] && sub == "" {
 			die("%s: skills.%s matches no SKILL.md in the repository", relIn(root, repo.path), name)
 		}
 	}
@@ -108,11 +87,11 @@ func discover(root, srcURL string) ([]Skill, []*McpServer) {
 		mcpNames[server.Name] = where
 		mcps = append(mcps, server)
 	}
-	filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+	filepath.WalkDir(search, func(p string, d os.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return nil
 		}
-		if p != root && skipWalkDir(d.Name()) || isSkillDir[p] || isFile(filepath.Join(p, "SKILL.md")) {
+		if p != search && skipWalkDir(d.Name()) || isSkillDir[p] || p != search && findSkillMD(p) != "" {
 			return filepath.SkipDir
 		}
 		manifestPath := filepath.Join(p, manifestName)
@@ -141,6 +120,9 @@ func discover(root, srcURL string) ([]Skill, []*McpServer) {
 			}
 			delete(data, "path")
 		}
+		if !isInside(dir, search) {
+			continue
+		}
 		addMcp(parseMcpManifest(data, rel, name, dir, repo.path, root, srcURL), rel)
 	}
 	return skills, mcps
@@ -148,78 +130,6 @@ func discover(root, srcURL string) ([]Skill, []*McpServer) {
 
 func skipWalkDir(name string) bool {
 	return strings.HasPrefix(name, ".") || skipDirNames[name] || walkSkipDirs[name]
-}
-
-// findSkillDirs mirrors `npx skills` discovery: a SKILL.md at the root makes
-// the repository a single skill; otherwise the containers are searched, and
-// when they hold nothing, the whole tree. A skill directory shadows any
-// SKILL.md nested below it.
-func findSkillDirs(root string) []string {
-	if isFile(filepath.Join(root, "SKILL.md")) {
-		return []string{root}
-	}
-	seen := map[string]bool{}
-	var found []string
-	for _, c := range skillContainers {
-		walkSkillDirs(filepath.Join(root, filepath.FromSlash(c)), containerDepth, seen, &found)
-	}
-	if len(found) == 0 {
-		walkSkillDirs(root, -1, seen, &found)
-	}
-	return found
-}
-
-func walkSkillDirs(dir string, depth int, seen map[string]bool, found *[]string) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if !e.IsDir() || skipWalkDir(e.Name()) {
-			continue
-		}
-		sub := filepath.Join(dir, e.Name())
-		if isFile(filepath.Join(sub, "SKILL.md")) {
-			if !seen[sub] {
-				seen[sub] = true
-				*found = append(*found, sub)
-			}
-			continue
-		}
-		if depth != 1 {
-			walkSkillDirs(sub, depth-1, seen, found)
-		}
-	}
-}
-
-// frontmatterProblem flags plain YAML values that strict parsers reject, such
-// as an unquoted description containing ": ".
-func frontmatterProblem(skillMD string) string {
-	text := readFile(skillMD)
-	if !strings.HasPrefix(text, "---\n") {
-		return "SKILL.md has no frontmatter"
-	}
-	end := strings.Index(text[3:], "\n---")
-	if end == -1 {
-		return "SKILL.md frontmatter is not closed"
-	}
-	for _, line := range strings.Split(text[4:3+end], "\n") {
-		if line == "" || line[0] == ' ' || line[0] == '\t' || line[0] == '#' || line[0] == '-' {
-			continue
-		}
-		idx := strings.Index(line, ":")
-		if idx == -1 {
-			continue
-		}
-		value := strings.TrimSpace(line[idx+1:])
-		if value == "" || strings.ContainsRune(`"'|>[{`, rune(value[0])) {
-			continue
-		}
-		if strings.Contains(value, ": ") || strings.HasSuffix(value, ":") {
-			return fmt.Sprintf("frontmatter %s is not valid YAML (quote the value; it contains \": \")", strings.TrimSpace(line[:idx]))
-		}
-	}
-	return ""
 }
 
 func readJSONObject(root, file string) map[string]any {
@@ -293,7 +203,7 @@ func loadRepoManifest(root string) repoManifest {
 	repo.skills = table("skills")
 	repo.mcps = table("mcp")
 	for name := range repo.mcps {
-		if !skillNameRe.MatchString(name) {
+		if !mcpNameRe.MatchString(name) {
 			die("%s: MCP name %q must be lowercase letters, digits, and hyphens", rel, name)
 		}
 	}
@@ -331,6 +241,7 @@ func parsePlatforms(v any, rel string) []string {
 		if !ok {
 			die("%s: platforms must be a non-empty list of names", rel)
 		}
+		name = canonicalPlatform(name)
 		if !contains(platformOrder, name) {
 			warn("%s: ignoring unknown platform %s (this aitools knows %s)", rel, name, strings.Join(platformOrder, ", "))
 			continue
@@ -390,7 +301,8 @@ func parseEntries(v any, rel string, skill bool) []manifestEntry {
 			if !skill && to == "" {
 				die("%s: files objects need string from and to", rel)
 			}
-			out = append(out, manifestEntry{from: from, to: to, platforms: parsePlatforms(e["platforms"], rel+" files "+from)})
+			out = append(out, manifestEntry{from: from, to: to,
+				platforms: parsePlatforms(e["platforms"], rel+" files "+from), forCursor: namesOnlyCursor(e["platforms"])})
 		default:
 			die("%s: files entries must be strings or objects", rel)
 		}
@@ -406,6 +318,7 @@ func parseSkillManifest(data map[string]any, rel string) manifest {
 		install:   parseEntries(data["files"], rel, true),
 		remove:    parseStrings(data["remove"], rel, "remove"),
 	}
+	m.install = dropCursorVariants(m.install)
 	return m
 }
 
@@ -427,7 +340,7 @@ func parseExclude(v any, rel string) []string {
 
 func parseMcpManifest(data map[string]any, rel, name, dir, manifestFile, root, srcURL string) *McpServer {
 	checkKeys(data, rel, "platforms", "settings", "files", "message", "binaries")
-	if !skillNameRe.MatchString(name) {
+	if !mcpNameRe.MatchString(name) {
 		die("%s: MCP name %q must be lowercase letters, digits, and hyphens", rel, name)
 	}
 	platforms := parsePlatforms(data["platforms"], rel)

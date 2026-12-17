@@ -50,23 +50,23 @@ func TestShQuoteRoundTrip(t *testing.T) {
 }
 
 func TestSyncCLIValidation(t *testing.T) {
-	ok := parseArgs([]string{"sync", "git@host:2222", "--outbound", "--merge"})
+	ok := parseArgs([]string{"sync", "git@host:2222", "--send", "--merge"})
 	s := validateSync(ok)
 	if s.endpoint.Host != "host" || s.endpoint.Port != "2222" || s.mode != modeMerge || len(s.kinds) != 3 {
 		t.Errorf("sync args = %+v", s)
 	}
-	only := validateSync(parseArgs([]string{"sync", "h", "--inbound", "--update", "--sync-rules", "--sync-mcp"}))
+	only := validateSync(parseArgs([]string{"sync", "h", "--receive", "--update", "--sync-rules", "--sync-mcp"}))
 	if strings.Join(only.kinds, ",") != "mcp,rule" {
 		t.Errorf("kinds = %v", only.kinds)
 	}
 	for _, argv := range [][]string{
-		{"sync", "h", "--merge"},                              // no direction
-		{"sync", "h", "--outbound", "--inbound", "--merge"},   // two directions
-		{"sync", "h", "--outbound"},                           // no mode
-		{"sync", "h", "--outbound", "--merge", "--overwrite"}, // two modes
-		{"sync", "--outbound", "--merge"},                     // no host
-		{"sync", "a", "b", "--outbound", "--merge"},           // two hosts
-		{"sync", "h", "--outbound", "--merge", "--local"},     // foreign option
+		{"sync", "h", "--merge"},                          // no direction
+		{"sync", "h", "--send", "--receive", "--merge"},   // two directions
+		{"sync", "h", "--send"},                           // no mode
+		{"sync", "h", "--send", "--merge", "--overwrite"}, // two modes
+		{"sync", "--send", "--merge"},                     // no host
+		{"sync", "a", "b", "--send", "--merge"},           // two hosts
+		{"sync", "h", "--send", "--merge", "--local"},     // foreign option
 	} {
 		argv := argv
 		mustDie(t, func() { validateSync(parseArgs(argv)) })
@@ -263,15 +263,15 @@ func TestSyncSkipsAbsentAgents(t *testing.T) {
 }
 
 func TestSyncNeverMirrorsPlatformAbsentOnSource(t *testing.T) {
-	src := newHost(t, "claude-code") // no cursor here
-	dst := newHost(t, "claude-code", "cursor")
+	src := newHost(t, "claude-code") // no grok here
+	dst := newHost(t, "claude-code", "grok")
 	dst.use()
-	installSkill(t, "cursor", "mine", map[string]string{"SKILL.md": "m"}, nil)
+	installSkill(t, "grok", "mine", map[string]string{"SKILL.md": "m"}, nil)
 	plan := apply(dst, export(src, dst, "skill"), modeOverwrite, false)
-	if !present(dst.path(".cursor/skills/mine")) || len(plan.Removals) != 0 {
+	if !present(dst.path(".grok/skills/mine")) || len(plan.Removals) != 0 {
 		t.Errorf("overwrite pruned a platform the source lacks: %+v", plan)
 	}
-	if !strings.Contains(strings.Join(plan.Skipped, ";"), "cursor: agent not installed on the source") {
+	if !strings.Contains(strings.Join(plan.Skipped, ";"), "grok: agent not installed on the source") {
 		t.Errorf("skipped = %v", plan.Skipped)
 	}
 }
@@ -379,8 +379,8 @@ func TestSyncRejectsDestinationsOutsideAgentDirs(t *testing.T) {
 // --- rules -----------------------------------------------------------------------------------
 
 func TestSyncRules(t *testing.T) {
-	src := newHost(t, "claude-code", "cursor")
-	dst := newHost(t, "claude-code", "cursor")
+	src := newHost(t, "claude-code", "grok")
+	dst := newHost(t, "claude-code", "grok")
 	src.use()
 	writeFile(t, src.path("shared-rules.md"), "rules v1")
 	os.MkdirAll(src.path(".claude"), 0o755)
@@ -528,7 +528,7 @@ func TestStashBinaries(t *testing.T) {
 	writeFile(t, filepath.Join(root, "srv", "bin", "srv-linux-amd64"), "linux")
 	writeFile(t, filepath.Join(root, "srv", "bin", "srv-darwin-arm64"), "mac")
 	writeFile(t, filepath.Join(root, "srv", "bin", "srv-notes.txt"), "not a binary")
-	_, mcps := discover(root, root)
+	_, mcps := discover(root, "", root)
 	if len(mcps[0].Binaries) != 2 {
 		t.Fatalf("binaries = %v", mcps[0].Binaries)
 	}
