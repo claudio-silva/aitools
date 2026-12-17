@@ -21,6 +21,7 @@ Think npm for agent tools: every repository is a registry, with no central index
   - [Options](#options)
 - [Syncing between hosts](#syncing-between-hosts)
 - [Supported agents](#supported-agents)
+- [Windows (WSL2)](#windows-wsl2)
 - [Reference](#reference)
   - [Install locations](#install-locations)
   - [MCP server binaries](#mcp-server-binaries)
@@ -38,7 +39,7 @@ Think npm for agent tools: every repository is a registry, with no central index
 - **Managed installs.** Every install is recorded, so `update` and `uninstall` know exactly which files they own. Files `aitools` did not install are never replaced or removed without `--force`.
 - **Sync over SSH.** `aitools sync` copies managed skills, MCP servers, and rules between machines, for example from your laptop to a development server, choosing the right MCP binary when their operating systems differ.
 - **Undo for the last run.** Files the last run removed or rewrote are kept in a trash directory until the next run that changes something.
-- **One static binary.** No runtime to install. macOS and Linux, on arm64 and amd64.
+- **One static binary.** No runtime to install. macOS, Linux, and Windows through WSL2, on arm64 and amd64.
 
 ## What is a tool?
 
@@ -55,6 +56,8 @@ Skills and MCP servers are installed *globally* (for your user, in the agent's h
 ```sh
 curl -fsSL https://raw.githubusercontent.com/claudio-silva/aitools/main/install.sh | sh
 ```
+
+On Windows, run it inside WSL2; see [Windows (WSL2)](#windows-wsl2).
 
 The script downloads the binary for your system from the [latest release](https://github.com/claudio-silva/aitools/releases/latest), verifies it against the release's `checksums.txt`, and runs `aitools setup`, which copies it to `~/bin` or `~/.local/bin` (whichever is on `PATH`). To pick a specific release, set `AITOOLS_VERSION=0.3.0` before `sh`.
 
@@ -221,6 +224,31 @@ An alias holds the host, direction, mode, kinds, platforms, `--bootstrap`, and `
 
 `$CODEX_HOME` defaults to `~/.codex` and `$GROK_HOME` to `~/.grok`. Project-scope locations are listed under [Install locations](#install-locations).
 
+## Windows (WSL2)
+
+There is no native Windows version yet. On Windows, `aitools` runs inside [WSL2](https://learn.microsoft.com/windows/wsl/install), where it is the regular Linux version: it manages the agents that run **inside WSL**, whose files are in your Linux home directory. Agents installed on Windows read their configuration from `C:\Users\<you>` and are not managed.
+
+| Where the agent runs | Managed by `aitools` in WSL |
+| --- | --- |
+| In a WSL terminal, such as Claude Code or the Codex CLI installed in WSL | Yes |
+| As a Windows application or in PowerShell | No |
+| As a Windows editor connected to WSL, such as Cursor | Project installs (`--local`); see below |
+
+**Setup.** In a WSL terminal, not in PowerShell:
+
+1. Install your agents inside WSL, even if you already have them on Windows.
+2. Create the directory for the command with `mkdir -p ~/.local/bin`, and run the [install command](#install).
+3. If `aitools` is not found afterwards, open a new WSL terminal. Ubuntu adds `~/.local/bin` to `PATH` at login, and only when the directory exists.
+
+**Recommendations and limitations:**
+
+- **Keep projects in the Linux file system** (`~/projects`, not `/mnt/c/...`). It is faster, and file permissions work as on Linux.
+- **Windows agents can be mistaken for WSL agents.** WSL adds the Windows `PATH` to its own, so an agent installed only on Windows can look installed. `aitools` may then create configuration in WSL that nothing reads. Name the agents you use with `--platform`, or turn the behavior off with `appendWindowsPath=false` under `[interop]` in `/etc/wsl.conf`, followed by `wsl --shutdown` in PowerShell. Turning it off also removes commands such as `code` and `explorer.exe` from the WSL `PATH`.
+- **Cursor is a Windows application** even when it has a WSL folder open, and depending on the window it may read its user-level configuration from Windows. Install tools for it in the project instead: `aitools install <tool> --local -p cursor`.
+- **Don't share one configuration between Windows and WSL**, for example by pointing `CODEX_HOME` at `/mnt/c/Users/<you>/.codex`. Skills would work in both, but MCP servers are written with Linux paths and Linux binaries, which Windows agents cannot run.
+- **SSH settings are separate.** [Sync](#syncing-between-hosts) uses the keys and `~/.ssh/config` of WSL, not those of Windows.
+- **Start syncs from WSL.** Other machines usually cannot reach WSL over SSH, because it runs no SSH server by default and is behind Windows' network. From WSL, use `--outbound` to send and `--inbound` to receive.
+
 ## Reference
 
 ### Install locations
@@ -306,7 +334,7 @@ The trash keeps exactly one run: the first time a run removes or rewrites someth
 
 ### Operating systems
 
-macOS and Linux, on arm64 and amd64. OS-specific code is isolated in `os_darwin.go` and `os_linux.go`; Windows is not supported yet. WSL2 is not native Windows support: a Linux binary inside WSL manages the WSL filesystem, while Windows-hosted agents read `C:\Users\…`.
+macOS and Linux, on arm64 and amd64. OS-specific code is isolated in `os_darwin.go` and `os_linux.go`; Windows is supported through WSL2 only; see [Windows (WSL2)](#windows-wsl2).
 
 ## Development
 
@@ -315,11 +343,12 @@ Requirements: Go (see `go.mod` for the version) and `make`.
 ```sh
 git clone https://github.com/claudio-silva/aitools.git
 cd aitools
-make build      # ./aitools
 make test       # go test and go vet
-make dist       # release binaries and checksums in dist/
-./aitools setup
+make dist       # binaries for every platform, and checksums, in dist/
+make install    # make dist, then install the binary for this system
 ```
+
+`make install` copies the binary to `~/bin` or `~/.local/bin`, whichever is on `PATH`.
 
 `make release` tags `v$(cat VERSION)`, builds every platform, and publishes a GitHub release with the binaries and `checksums.txt` that `install.sh`, `self-update`, and `sync --bootstrap` download. The only dependency is [BurntSushi/toml](https://github.com/BurntSushi/toml), compiled into the binary. Implementation plans live in [plans/](plans/).
 
