@@ -2,7 +2,7 @@
 
 ## Status
 
-Not started. To begin after 0.3.0 is published. The requirements below come from the project owner; the notes and open questions still need to be settled before implementation.
+Not started. 0.3.0, which it was waiting for, is published. The requirements below come from the project owner; the notes and open questions still need to be settled before implementation.
 
 ## 1. Installing to a project
 

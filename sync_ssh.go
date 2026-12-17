@@ -199,14 +199,14 @@ func remoteHello(e endpoint) (*helloInfo, error) {
 const installScriptURL = "https://raw.githubusercontent.com/" + releaseRepo + "/main/install.sh"
 
 // bootstrapPeer installs aitools for the remote user with the release
-// installer. Never sudo: it installs into ~/.local/bin or ~/bin.
+// installer. Never sudo: it installs into ~/.local/bin or ~/bin, and picks the
+// one that is on PATH.
 func bootstrapPeer(e endpoint) error {
 	env := ""
 	if v, ok := parseSemver(version); ok {
 		env = "AITOOLS_VERSION=" + v.String() + " "
 	}
-	script := `PATH="$HOME/.local/bin:$HOME/bin:$PATH"; export PATH
-command -v curl >/dev/null 2>&1 || { echo "error: bootstrapping needs curl on the remote host" >&2; exit 1; }
+	script := `command -v curl >/dev/null 2>&1 || { echo "error: bootstrapping needs curl on the remote host" >&2; exit 1; }
 curl -fsSL ` + shQuote(installScriptURL) + ` | ` + env + `sh`
 	fmt.Printf("installing aitools on %s\n", e)
 	return remoteRun(e, script, nil, os.Stdout, false)

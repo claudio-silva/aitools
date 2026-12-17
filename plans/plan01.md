@@ -2,9 +2,7 @@
 
 ## Status
 
-Milestones 1 to 5 are implemented in 0.3.0 (not yet released). Tested against a Linux server: skills and MCP servers (macOS to Linux binaries included) in both directions, overwrite removals with and without `--yes`, and rules in dry runs. Still open:
-
-- publish the 0.3.0 release with Linux assets, then test `--bootstrap` and `--auto-update` against it (both depend on a published release);
+Done. Published in 0.3.0, and tested between macOS and a Linux server: skills and MCP servers (macOS to Linux binaries included) in both directions, overwrite removals with and without `--yes`, rules in dry runs, the install script, `--bootstrap`, and `--auto-update`.
 
 Decisions made during implementation, which supersede the sections below where they differ:
 
