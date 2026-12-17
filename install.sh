@@ -40,10 +40,21 @@ fi
 [ -n "$expected" ] && [ "$expected" = "$actual" ] || fail "checksum mismatch for $asset"
 
 chmod +x "$tmp/aitools"
-# A non-interactive shell (e.g. over ssh) often lacks the user bin
-# directories on PATH; setup needs one of them there to install into.
-PATH="$HOME/.local/bin:$HOME/bin:$PATH"
-export PATH
+# setup installs into ~/bin or ~/.local/bin, whichever is on PATH. When neither
+# is (non-interactive shells, e.g. over ssh, often lack them), pick one.
+missing=
+case ":$PATH:" in
+  *":$HOME/bin:"* | *":$HOME/.local/bin:"*) ;;
+  *)
+    missing="$HOME/.local/bin"
+    if [ -d "$HOME/bin" ] && [ ! -d "$missing" ]; then missing="$HOME/bin"; fi
+    PATH="$missing:$PATH"
+    export PATH
+    ;;
+esac
 # stdin is this script when piped from curl; keep setup from reading it.
 "$tmp/aitools" setup </dev/null
 "$tmp/aitools" version
+if [ -n "$missing" ]; then
+  echo "If your shell does not find aitools, add $missing to PATH (a new login shell may do it)."
+fi
