@@ -510,7 +510,9 @@ An alias holds the host, direction, mode, kinds, platforms, `--bootstrap`, and `
 | `<project>/.cursor/mcp.json` | ➖ | ➖ | 👁️ | ➖ | 🏠 |
 | `<project>/.grok/config.toml` | ➖ | ➖ | ➖ | ➖ | 🏠 terminal |
 
-With `$CODEX_HOME` or `$GROK_HOME` set, `aitools` installs to that directory instead of `~/.codex` or `~/.grok`. The map describes the agents as of December 2026. It comes from running them with a test tool in every location, and, for Antigravity's skills and the Grok Build desktop app, from their documentation and code. `aitools` uses it as follows:
+With `$CODEX_HOME` or `$GROK_HOME` set, `aitools` installs to that directory instead of `~/.codex` or `~/.grok`.
+
+The map describes the agents as of December 2026. `aitools` uses it as follows:
 
 - **Only installed agents count,** and settings that turn off the sharing are respected: `read_config_from` in Devin's `config.json`, and `[compat.claude]` and `[compat.cursor]` in Grok Build's `config.toml`.
 - **`install`** picks, among an agent's own locations, the one the fewest other agents read. For a project skill for Codex alone, for example, that is `.codex/skills` instead of `.agents/skills` when Antigravity is installed. It then lists the other agents that find the tool as well.

@@ -2,21 +2,13 @@
 
 ## Status
 
-Not started. 0.3.0, which it was waiting for, is published. The requirements below come from the project owner; the notes and open questions still need to be settled before implementation.
+Not started. 0.3.0, which it was waiting for, is published. The requirements below come from the project owner; section 1 is settled, and the open questions in section 2 still need answers before implementation.
 
 ## 1. Installing to a project
 
-Requirement: `--local` installs tools to a project. With `--project <path>` it targets that project, otherwise the current directory.
+Requirement: install tools to a project, the current directory or another one.
 
-Notes:
-
-- `--local` already exists, for `install`, `update`, `uninstall`, and `installed`. It uses the current directory, or the one given with `-C` / `--directory`.
-- What is new is therefore the name `--project`.
-
-Open questions:
-
-- Does `--project` replace `-C` / `--directory`, or is it added beside it?
-- Does `--project` imply `--local`?
+Settled, with nothing to implement: `--local` already does this for `install`, `update`, `uninstall`, and `installed`, with `-C` / `--directory` for another project. A separate `--project` option was considered and dropped, because it would only be a second name for `-C` (the same letter and meaning as in `git -C` and `make -C`).
 
 ## 2. A lock file for project tools
 
