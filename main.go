@@ -573,6 +573,9 @@ func projectDir(args *cliArgs) string {
 	if !isDir(path) {
 		die("project directory does not exist: %s", path)
 	}
+	if path == resolve(homeDir()) {
+		die("your home directory is not a project: its agent folders are the global ones; use --global, or -C a project directory")
+	}
 	return path
 }
 
@@ -586,6 +589,9 @@ func installedScopes(args *cliArgs) ([]string, string) {
 	}
 	if len(scopes) == 0 {
 		scopes = []string{"global", "local"}
+		if args.directory == "" && resolve(cwd()) == resolve(homeDir()) {
+			scopes = []string{"global"} // its agent folders are the global ones
+		}
 	}
 	if args.directory != "" && !contains(scopes, "local") {
 		die("--directory is used with --local")
@@ -915,14 +921,19 @@ func run(argv []string) (code int) {
 			Title  string
 			Groups []installedGroup
 		}
-		sections = append(sections, struct {
-			Title  string
-			Groups []installedGroup
-		}{"Skills", collectInstalledSkills(args, cat, skillNames, data, scopes, project)})
-		sections = append(sections, struct {
-			Title  string
-			Groups []installedGroup
-		}{"MCP servers", collectInstalledMcps(args, cat, mcpNames, data, scopes, project)})
+		// named tools of one kind leave out the other kind
+		if len(args.names) == 0 || len(skillNames) > 0 {
+			sections = append(sections, struct {
+				Title  string
+				Groups []installedGroup
+			}{"Skills", collectInstalledSkills(args, cat, skillNames, data, scopes, project)})
+		}
+		if len(args.names) == 0 || len(mcpNames) > 0 {
+			sections = append(sections, struct {
+				Title  string
+				Groups []installedGroup
+			}{"MCP servers", collectInstalledMcps(args, cat, mcpNames, data, scopes, project)})
+		}
 		renderInstalled(sections, scopes, project)
 	case "uninstall":
 		cat := mergedCatalog(args.repo, data)

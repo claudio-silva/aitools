@@ -418,3 +418,36 @@ func TestReadmeMap(t *testing.T) {
 		}
 	}
 }
+
+func TestInstalledInTheHomeDirectory(t *testing.T) {
+	home := isolate(t)
+	fakeAgents(t, "claude")
+	repo := overlapRepo(t)
+	t.Chdir(home)
+	code, out := output(t, "install", repo, "s", "m", "-p", "claude-code")
+	check(t, code, out)
+
+	// the home directory is not a project: its agent folders are the global ones
+	code, out = output(t, "installed")
+	check(t, code, out, "◉ s", "◉ m")
+	if strings.Contains(out, "Project") || strings.Contains(out, "◎") {
+		t.Errorf("the home directory is listed as a project:\n%s", out)
+	}
+	for _, argv := range [][]string{{"installed", "--local"}, {"install", repo, "s", "--local"}} {
+		if code, out := output(t, argv...); code == 0 || !strings.Contains(out, "home directory is not a project") {
+			t.Errorf("%v: %d\n%s", argv, code, out)
+		}
+	}
+
+	// a named tool leaves out the other kind
+	code, out = output(t, "installed", "m")
+	check(t, code, out, "◉ m")
+	if strings.Contains(out, "Skills") {
+		t.Errorf("skills are listed for an MCP server:\n%s", out)
+	}
+	code, out = output(t, "installed", "s")
+	check(t, code, out, "◉ s")
+	if strings.Contains(out, "MCP servers") {
+		t.Errorf("MCP servers are listed for a skill:\n%s", out)
+	}
+}

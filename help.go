@@ -285,7 +285,7 @@ Examples:
 	"installed": `usage: aitools installed [<tool>...] [options]
 
 List the tools installed on each platform, for your user and for the current
-project.
+project. In your home directory, only the global tools are listed.
 
 Options:
   -g, --global           Only the user-level directories.

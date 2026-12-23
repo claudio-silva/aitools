@@ -404,6 +404,8 @@ aitools installed --local                        # what the project has
 aitools update --local                           # update the project's tools
 ```
 
+Your home directory is not a project: the agent folders in it are the global ones. `--local` is refused there, and `installed` lists only the global tools.
+
 ### The lock file
 
 Local installs are listed in `aitools-lock.json`, in the project's directory, with the repository and the exact commit each tool came from. Commit the file to share the project's tools with your team and your other machines. To install what it lists, run this in the project:
