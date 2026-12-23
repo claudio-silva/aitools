@@ -337,17 +337,19 @@ func lockName(name string) string {
 	return lockNameGap.ReplaceAllString(strings.ToLower(name), "-")
 }
 
-// lockedSkills names the skills that skills-lock.json says the repository
+// lockedSkills names the skills that a project lock file says the repository
 // installed for its own use from elsewhere.
 func lockedSkills(base string) map[string]bool {
 	out := map[string]bool{}
-	lock := readInside(base, "skills-lock.json")
-	if v, _ := lock["version"].(float64); v != 1 && v != 2 {
-		return out
-	}
-	skills, _ := lock["skills"].(map[string]any)
-	for name := range skills {
-		out[lockName(name)] = true
+	for file, versions := range map[string]float64{skillsLockName: 2, lockFileName: lockVersion} {
+		lock := readInside(base, file)
+		if v, _ := lock["version"].(float64); v < 1 || v > versions {
+			continue
+		}
+		skills, _ := lock["skills"].(map[string]any)
+		for name := range skills {
+			out[lockName(name)] = true
+		}
 	}
 	return out
 }

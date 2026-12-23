@@ -161,7 +161,7 @@ func cmdRules(args *cliArgs) {
 		die("no agent with a global rules file is installed; name one with --platform")
 	}
 	if args.dryRun {
-		fmt.Println("dry-run: no files will be changed")
+		noteDryRun()
 	}
 	if action == "unlink" {
 		unlinkRules(links, central, args.dryRun)

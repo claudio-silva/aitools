@@ -42,6 +42,16 @@ func warn(format string, args ...any) {
 
 var warned = map[string]bool{}
 
+var dryRunNoted bool
+
+// noteDryRun says once per run that nothing will be changed.
+func noteDryRun() {
+	if !dryRunNoted {
+		dryRunNoted = true
+		fmt.Println("dry-run: no files will be changed")
+	}
+}
+
 // warnOnce is for checks that run once per platform.
 func warnOnce(format string, args ...any) {
 	if msg := fmt.Sprintf(format, args...); !warned[msg] {

@@ -165,8 +165,16 @@ Examples:
 `,
 	"install": `usage: aitools install [<repo>] <tool>... [options]
 usage: aitools install [<repo>] --all [options]
+usage: aitools install --local [options]
 
 Install tools from the source repository.
+
+With --local, the tools are also listed in the project's aitools-lock.json, at
+the version that was installed. 'aitools install --local' without tool names
+installs what that file lists, for the agents it lists that are installed on
+this machine. A project without it can have the skills-lock.json of 'npx skills'
+instead. MCP secrets are not in the file: they are taken from the environment,
+or asked for.
 
 Options:
 ` + optScope + optPlatform + `  -a, --all              Install every tool of the repository.
@@ -207,6 +215,7 @@ Examples:
   aitools install imagen --raw
   aitools install @gh/owner/repo cua-driver -p codex
   aitools install auto-routing --local -C ~/my-project
+  aitools install --local
 `,
 	"update": `usage: aitools update [<repo>] [<tool>...] [options]
 
@@ -215,12 +224,19 @@ every outdated install is updated. Remote repositories are checked for changes
 first; when one cannot be reached, its cached copy is used. Local directories
 are used as they are: run 'aitools pull' first to git pull them.
 
+Installed tools that their repository no longer has, because they were removed
+or renamed, are listed at the end, and aitools asks whether to uninstall them.
+
+With --local, the new versions are saved in the project's aitools-lock.json.
+
 Options:
 ` + optScope + optPlatformFilter + `  -a, --all              Update every outdated install, as without tool names.
 ` + optDryRun + `  -f, --force            Rewrite JSON configs that contain comments (the
                          comments are lost).
   --keys                 Also re-resolve secrets and rewrite the config entries
                          of installs that are not outdated.
+  --yes                  Uninstall the tools that their repository no longer
+                         has, without asking.
 ` + optRaw + optChooseBinary + optNoVersionCheck + optHelp + `
 The previous versions of the files the last run changed are kept in
 ~/.local/state/aitools/trash.
@@ -240,6 +256,8 @@ Remove tools that aitools installed. The files the last run removed are kept in
 Without --platform, a tool is removed for every agent. With it, other agents
 that load the tool from the location being cleared get their own copy first. If
 one of them cannot keep the tool, aitools asks before continuing.
+
+With --local, the tools are also removed from the project's aitools-lock.json.
 
 Options:
 ` + optScope + optPlatformFilter + `  -a, --all              Remove every recorded install in the selected scope and

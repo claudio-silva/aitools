@@ -927,12 +927,22 @@ func mcpCmdInstall(args *cliArgs, cat *catalog, names []string, data *stateData,
 	}
 
 	if args.dryRun {
-		fmt.Println("dry-run: no files will be changed")
+		noteDryRun()
 	}
 	var also spread
 	var restart []string
 	for _, j := range jobs {
-		settings := resolveSettings(j.server, j.dest, j.payload, raw, args.dryRun, nil)
+		var reuse map[string]string
+		if args.reuseSecrets {
+			var configs []string
+			for _, e := range projectInstalls(data, project) {
+				if e.kind() == "mcp" && e.Name == j.server.Name {
+					configs = append(configs, e.ConfigPath)
+				}
+			}
+			reuse = configSecrets(configs, j.server.Name)
+		}
+		settings := resolveSettings(j.server, j.dest, j.payload, raw, args.dryRun, reuse)
 		verb := "installed"
 		if args.dryRun {
 			verb = "would install"
@@ -1104,7 +1114,7 @@ func mcpCmdUninstall(args *cliArgs, cat *catalog, names []string, data *stateDat
 	}
 	confirmLosses(removals, args)
 	if args.dryRun {
-		fmt.Println("dry-run: no files will be changed")
+		noteDryRun()
 	}
 	for _, r := range removals {
 		r.keep(data, args.dryRun)
@@ -1157,6 +1167,13 @@ func mcpCmdUninstall(args *cliArgs, cat *catalog, names []string, data *stateDat
 		}
 	}
 	finishRemovals(data, removals, args.dryRun)
+	if contains(scopes, "local") && !args.dryRun {
+		var gone []string
+		for _, s := range selected {
+			gone = append(gone, s.name)
+		}
+		unlockTools(project, "mcp", append(gone, names...), platformFilter, data)
+	}
 }
 
 // mcpIsNewer reports whether the repository's server should replace the
@@ -1198,6 +1215,20 @@ func mcpIsNewer(server *McpServer, dest, payload, config string, entry *installE
 		}
 	}
 	return false
+}
+
+// configSecrets collects the values a server has in configs.
+func configSecrets(configs []string, name string) map[string]string {
+	found := map[string]string{}
+	for _, config := range configs {
+		for key, value := range configEnv(config, name) {
+			cur, seen := found[key]
+			if !seen || isPlaceholderValue(cur, key) && !isPlaceholderValue(value, key) {
+				found[key] = value
+			}
+		}
+	}
+	return found
 }
 
 func mcpCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData, allowEmpty bool) bool {
@@ -1336,7 +1367,7 @@ func mcpCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData, 
 		guardJSONComments(j.to)
 	}
 	if args.dryRun {
-		fmt.Println("dry-run: no files will be changed")
+		noteDryRun()
 	}
 	settingsByName := map[string]map[string]any{}
 	for _, j := range outdated {
@@ -1346,7 +1377,6 @@ func mcpCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData, 
 		// Keep secrets already in this server's configs, the ones being
 		// rewritten and the other recorded ones, so an update (or a restore
 		// of a deleted entry) does not clobber them with placeholders.
-		reuse := map[string]string{}
 		var configs []string
 		for _, other := range outdated {
 			if other.server.Name == j.server.Name {
@@ -1358,14 +1388,7 @@ func mcpCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData, 
 				configs = append(configs, e.ConfigPath)
 			}
 		}
-		for _, config := range configs {
-			for key, value := range configEnv(config, j.server.Name) {
-				cur, seen := reuse[key]
-				if !seen || isPlaceholderValue(cur, key) && !isPlaceholderValue(value, key) {
-					reuse[key] = value
-				}
-			}
-		}
+		reuse := configSecrets(configs, j.server.Name)
 		settingsByName[j.server.Name] = resolveSettings(j.server, j.dest, j.payload, raw, args.dryRun, reuse)
 	}
 	copied := map[string]bool{}

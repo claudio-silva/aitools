@@ -67,6 +67,8 @@ aitools sync dev@devbox.example.com --send --merge
   - [Sources](#sources)
   - [Commands](#commands)
   - [Options](#options)
+- [Project tools](#project-tools)
+  - [The lock file](#the-lock-file)
 - [Global rules](#global-rules)
 - [Syncing between hosts](#syncing-between-hosts)
 - [Supported agents](#supported-agents)
@@ -171,6 +173,7 @@ Your machines can run different operating systems and architectures without requ
 | **Bidirectional SSH sync** | Synchronize managed tools, MCP secrets, and global rules between machines. |
 | **Cross-platform awareness** | Adapt installation paths and select compatible binaries for the target OS and CPU. |
 | **Global and local installs** | Manage tools for your entire user environment or individual projects. |
+| **Project lock file** | Commit the list of a project's skills and MCP servers, and install the same versions on every machine. |
 | **Installation tracking** | Track installed files, and protect files that `aitools` did not install. |
 | **Recovery** | Files removed or overwritten by the last modifying operation are kept, so that you can restore them. |
 | **Zero runtime dependencies** | A single static binary for macOS, Linux, and Windows via WSL2, on arm64 and amd64. |
@@ -195,14 +198,15 @@ The main difference is scope: `npx skills` focuses on skill discovery, installat
 | Cross-machine synchronization | ✅ Over SSH | ❌ |
 | Installation of additional agent artifacts | ✅ With `aitools.json` | ❌ |
 | Private remote repositories | ✅ | ✅ |
-| Project skill lock file | ❌ | ✅ |
+| Project lock file for skills | ✅ Also reads `skills-lock.json` | ✅ |
+| Project lock file for MCP servers | ✅ | ❌ |
 | Searchable skill directory | ❌ | ✅ [skills.sh](https://skills.sh) |
 | No runtime required | ✅ | ❌ Requires Node.js |
 | Supported agents | 5 | 70+ |
 
 *Comparison as of December 2026.*
 
-**Choose `npx skills`** if you primarily need skills, want access to a searchable skill ecosystem, require project-level skill locking, or use an agent not yet supported by `aitools`.
+**Choose `npx skills`** if you primarily need skills, want access to a searchable skill ecosystem, or use an agent not yet supported by `aitools`.
 
 **Choose `aitools`** if you also manage MCP servers, develop your own tools, maintain multiple coding agents, need to distribute additional agent-specific artifacts, or want to keep your tool environments synchronized across machines.
 
@@ -241,6 +245,7 @@ aitools sync dev              # send them to a remote machine (a saved sync alia
 
 - **What `update` picks up:** edited, added, and deleted files, changed MCP server settings, and rebuilt MCP server binaries. Tools that did not change are left alone, and so are the API keys already in your agents' configurations.
 - **New tools:** `update` only updates what is installed. Install a new tool with `aitools install <name>`.
+- **Renamed and deleted tools:** `update` lists the installed tools that are no longer in your folder, and asks whether to uninstall them. A renamed tool counts as a new one.
 - **Platforms:** on a remote machine with another operating system or CPU, an MCP server that ships a binary needs a build for that system in your folder. Scripts and skills work everywhere.
 - **Restarting agents:** some agents read skills only when a session starts, and a running session keeps the MCP servers it started. `update` reminds you when it changes an MCP server: reconnect it, or restart the session.
 
@@ -354,7 +359,8 @@ aitools use git@github-work:acme/tools
 | --- | --- |
 | `use [repo]` | Show or set the default source; `use -` clears it |
 | `install [repo] [tool...]` | Install tools; `--all` installs every matching tool |
-| `update [repo] [tool...]` | Check the repositories for changes, and reinstall the tools whose files changed |
+| `install --local` | Install the tools in the project's [lock file](#the-lock-file) |
+| `update [repo] [tool...]` | Check the repositories for changes, reinstall the tools whose files changed, and offer to uninstall those that no longer exist there |
 | `uninstall [repo] [tool...]` | Remove tools that `aitools` installed |
 | `list [repo] [tool...]` | List the repository's tools, by platform |
 | `installed [tool...]` | List installed tools: ◉ managed, ◎ other, ▲ update available |
@@ -382,11 +388,40 @@ aitools use git@github-work:acme/tools
 | `--raw` | With `install` or `update`, write MCP `$NAME` placeholders instead of filling them in |
 | `--choose-binary` | With `install` or `update`, choose again which repository file is an MCP server's binary; see [MCP server binaries](#mcp-server-binaries) |
 | `--no-version-check` | Use a repository whose manifest requires a newer `aitools` |
-| `--yes` | With `uninstall` or `sync`, accept without a prompt what `aitools` would otherwise ask about |
+| `--yes` | With `update`, `uninstall`, or `sync`, accept without a prompt what `aitools` would otherwise ask about |
 | `--keys` | With `update`, also re-resolve secrets in config entries that are not outdated |
 | `--version` | With `installed`, append each tool's version |
 
 Without `--platform`, a tool is installed for every platform it supports. Antigravity and Grok Build are only included when their agent is installed, so `aitools` does not create `~/.gemini` or `~/.grok` on machines that don't use them. `aitools help <command>`, or `aitools <command> --help`, shows a command's options and examples.
+
+## Project tools
+
+With `--local`, `aitools` installs tools for one project instead of your whole user account. The project is the current directory, or the one given with `-C`:
+
+```sh
+aitools install owner/repo some-skill --local    # for the project in the current directory
+aitools installed --local                        # what the project has
+aitools update --local                           # update the project's tools
+```
+
+### The lock file
+
+Local installs are listed in `aitools-lock.json`, in the project's directory, with the repository and the exact commit each tool came from. Commit the file to share the project's tools with your team and your other machines. To install what it lists, run this in the project:
+
+```sh
+aitools install --local
+```
+
+- **What it covers:** skills and MCP servers. Global rules are not project tools, so they are not included.
+- **Versions:** everyone gets the recorded commits, even when the repositories have newer ones. `aitools update --local` moves to the newer versions and records them.
+- **Agents:** each tool is installed for the agents it was recorded for. Those that are not installed on your machine are skipped and listed.
+- **Secrets:** the file never contains them. An MCP server that needs an API key takes it from the environment, or `aitools` asks for it. The agents' own configurations in the project, such as `.mcp.json`, do contain the keys, so add them to `.gitignore`, or install with `--raw` to keep placeholders in them.
+- **Local edits:** skills you changed in the project are not replaced while the recorded version is the one you have. A tool that `aitools` did not install is replaced only with `--force`.
+- **Tools from a local folder:** a folder inside the project is recorded with its relative path. A folder outside it is recorded as its Git remote, if the tool's files are committed and pushed. Otherwise, `aitools` installs the tool and tells you why it is not in the lock file.
+
+**Using it with `npx skills`.** If a project has no `aitools-lock.json`, `aitools install --local` installs the skills listed in the `skills-lock.json` of `npx skills`. `aitools` never changes that file. The first time you install, update, or uninstall one of the project's tools with `aitools`, it creates `aitools-lock.json` with the same skills, and uses only that file from then on.
+
+The format is described in [ABOUT.md](ABOUT.md#the-project-lock-file).
 
 ## Global rules
 

@@ -159,8 +159,8 @@ func TestUninstallAsksWhenAnAgentLosesTheTool(t *testing.T) {
 	code, out = output(t, "uninstall", "s", "-p", "claude-code", "--yes")
 	check(t, code, out)
 	has(t, false, filepath.Join(home, ".claude/skills/s"))
-	if code, _ := output(t, "update", "--yes"); code == 0 {
-		t.Error("--yes accepted by update")
+	if code, _ := output(t, "install", "s", "--yes"); code == 0 {
+		t.Error("--yes accepted by install")
 	}
 }
 

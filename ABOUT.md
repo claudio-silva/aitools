@@ -22,7 +22,7 @@ A skill is a directory containing `SKILL.md`. Discovery follows the rules of the
 - **File and directory names:** letter case does not matter in `SKILL.md` and in the standard directories. The file is always installed as `SKILL.md`.
 - **Duplicate names:** the first skill found is used. `aitools` warns when the other one's `SKILL.md` is different.
 - **Internal skills:** a skill with `metadata.internal: true` in its frontmatter is left out of `list` and `--all`, but can be installed by name. Set `INSTALL_INTERNAL_SKILLS=1` to treat internal skills like any other.
-- **Skills used by the repository itself:** skills in agent directories that are listed in `skills-lock.json` are skipped, because they come from another repository.
+- **Skills used by the repository itself:** skills in agent directories that are listed in `aitools-lock.json` or `skills-lock.json` are skipped, because they come from another repository.
 - **Symbolic links:** links to other files of the repository are installed as copies. Links that leave the repository are skipped.
 - **Submodules:** submodules on the same host as the repository are included, if `git` is installed.
 
@@ -220,6 +220,53 @@ MCP configs:
 - With `--platform`, `uninstall` first copies the tool for every other installed agent that loads it from the location being cleared, and records the copy as that agent's install. If an agent cannot keep the tool, it asks before continuing, or stops when it has no terminal; `--yes` accepts.
 - An MCP entry in a platform config that aitools didn't record is left in place. `uninstall` removes the recorded binary/payload copies when no other install needs them; for a foreign entry it only removes the config key — never files it didn't write. `install --force`/`uninstall --force` override the foreign-entry guards.
 - `update` reinstalls the tools that changed in the repository since they were installed: their files, the places these are installed to, or an MCP server's settings or binary. Changes to other tools of the repository do not matter. Edits made to an installed copy are kept until the tool changes in the repository. For tools that arrived through `sync`, and those installed before version 0.3, there is no record to compare with: they are reinstalled when the repository's files are newer, and, for skills, also different.
+- `update` also lists the installed tools that their repository no longer has, and asks whether to uninstall them; `--yes` accepts, and without a terminal they are only listed. A renamed tool is listed under its old name, and the new name has to be installed. Tools whose repository could not be read, or whose `SKILL.md` has become invalid, are not listed.
+
+## The project lock file
+
+`install`, `update`, and `uninstall` with `--local` maintain `aitools-lock.json` in the project's directory. `aitools install --local`, without a repository, tool names, or `--all`, installs what it lists.
+
+```json
+{
+  "version": 1,
+  "skills": {
+    "code-review": {
+      "source": "https://github.com/owner/repo",
+      "commit": "0123456789abcdef0123456789abcdef01234567",
+      "path": "skills/code-review",
+      "platforms": ["codex", "claude-code"],
+      "hash": "a87138a5214cd0383ae19785ee0795d8"
+    }
+  },
+  "mcp": {
+    "my-server": {
+      "source": "./tools",
+      "platforms": ["claude-code"],
+      "hash": "fdcdf7341c718a19a1b02a531774270b"
+    }
+  }
+}
+```
+
+- `source` (required): the repository's address, with `#ref` when the tool was installed from a branch or tag, or a directory of the project, starting with `./`. User names and tokens in web addresses are left out.
+- `commit`: the version to install. Absent for a directory of the project. Without it, the latest version is installed.
+- `path`: the skill's directory in the repository. It is needed for skills outside the locations that discovery searches.
+- `platforms`: the platforms the tool is for. Absent means every platform whose agent is installed.
+- `hash`: identifies the content of the tool in the repository. If the cached snapshot of the repository has that content, nothing is downloaded.
+
+How `install --local` uses it:
+
+- A platform whose agent is not installed is skipped with a note, unless it is named with `--platform`.
+- A tool that is already installed at the recorded version is left alone. So is a skill that has no install record but is identical to the recorded version, for example because it was committed or installed with `npx skills`.
+- If a tool cannot be installed, the others still are, and the command ends with an error that names it.
+- Later updates follow the branch in `source`, not the recorded commit.
+- Placeholders in an MCP server's settings are filled from the project's existing configurations, then from the environment, then by asking.
+
+The binaries and payload of an MCP server are shared by all its installs on a machine. If the server is also installed globally or in another project, installing the recorded version changes the program files for those installs too, and `aitools` warns about it.
+
+**Tools that are not recorded.** A tool installed from a directory outside the project is recorded as the `origin` remote of its Git clone, and only when the tool's files are committed, unmodified, and pushed. Otherwise `aitools` prints the reason and leaves the tool out of the file.
+
+**`skills-lock.json`.** In a project without `aitools-lock.json`, the lock file of `npx skills` (versions 1 and 2) is read instead, and never written. The first change `aitools` makes to the project's tools creates `aitools-lock.json` with the skills of that file, which is then no longer read. Skills that `npx skills` installed under another name, or from sources other than Git repositories and local directories, cannot be installed by `aitools` and are left out with a warning.
 
 ## Versions
 
@@ -235,6 +282,7 @@ A tool's version is `v` plus the local modification time of its newest installed
 ```text
 aitools use [<repo>]
 aitools install [<repo>] (<tool>...|--all) [opts]
+aitools install --local [opts]
 aitools update [<repo>] [<tool>...|--all] [opts]
 aitools uninstall [<repo>] (<tool>...|--all) [opts]
 aitools list [<repo>] [<tool>...]
@@ -253,7 +301,7 @@ aitools setup [--remove]
 | `-p`, `--platform NAME` | `codex`, `claude-code`, `devin`, `agy`, `grok`; repeat or comma-separate |
 | `-a`, `--all` | Every matching tool (install), every outdated install (update), every recorded install (uninstall) |
 | `-n`, `--dry-run` | Print planned changes without touching files |
-| `--yes` | `uninstall`: accept without a prompt that other agents lose a tool |
+| `--yes` | `update`: uninstall the tools their repository no longer has, without a prompt. `uninstall`: accept without a prompt that other agents lose a tool |
 | `-f`, `--force` | `install`: replace a foreign tool occupying the destination. `uninstall`: also remove copies with no install record |
 | `--version` | With `installed`, append each tool's version |
 | `--choose-binary` | With `install`/`update`, choose again which repository file is an MCP server's binary |

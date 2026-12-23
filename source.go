@@ -447,6 +447,7 @@ func (s *Source) store(have sourceMeta, branch, commit string, fill func(dir str
 		if err := os.Rename(tmp, final); err != nil {
 			die("cannot store snapshot in %s: %v", display(final), err)
 		}
+		fileHashes = map[string]string{} // the replaced files may look the same
 	}
 	address := *s
 	address.SubPath = ""

@@ -2,7 +2,7 @@
 
 ## Status
 
-Not started. 0.3.0, which it was waiting for, is published. The requirements below come from the project owner; section 1 is settled, and the open questions in section 2 still need answers before implementation.
+Implemented, and not released yet. The lock file's format and behavior are specified in [ABOUT.md](../ABOUT.md#the-project-lock-file), and its use is described in the [README](../README.md#the-lock-file). The requirements below come from the project owner. This document keeps the reasons for the decisions.
 
 ## 1. Installing to a project
 
@@ -22,15 +22,27 @@ Notes on `skills-lock.json`, from `npx skills` 1.11.0 (`src/lock/local.ts` and i
 - `skills install` restores the recorded commits, `skills install --frozen-lockfile` also fails when files do not match, and `skills update` advances `commit`.
 - Version 1 files exist, without `commit`.
 
-What `aitools` already has for this: sources pinned to a commit (`owner/repo#<commit>`), and a fingerprint of each installed tool (`fingerprint.go`).
+Decisions by the project owner:
 
-Open questions:
+- `aitools` only reads `skills-lock.json` and writes its own `aitools-lock.json`. MCP servers have no place in the former, and its hashes cannot always be reproduced from what `aitools` installs.
+- When both files exist, `aitools-lock.json` wins, without a warning even if they disagree.
+- `aitools install --local` without tool names restores the lock file. A separate command was not needed, because that form was an error before.
+- A restore covers the recorded platforms whose agents are installed on the machine, and lists the ones it skips.
+- Secrets are never written to the file. A restore takes them from the environment or asks for them.
 
-- When only `skills-lock.json` exists, does `aitools` also write to it, or only read it? Writing keeps both tools in step, but MCP servers have no place in it.
-- When both files exist and disagree, is a warning needed?
-- Which command restores the locked tools: `install` without tool names, or a new one?
-- Secrets of MCP servers must never be written to the lock file. A restore has to take them from the environment or ask for them.
-- Which platforms does a restore install to: those recorded, or the agents installed on the machine?
+Decisions made during the implementation:
+
+- **Seeding:** the first change `aitools` makes to a project that has only a `skills-lock.json` copies its skills to `aitools-lock.json`. Otherwise, creating the new file would hide the skills that only the old one lists.
+- **Own hash:** `hash` covers what the repository offers for the tool, not the installed files, so it is the same on every machine and for every platform. It lets a restore use the cached snapshot instead of downloading the pinned commit.
+- **Unpinned source in the install record:** the pinned commit is only used to get the files. The record keeps the source of the lock file, so that `update` follows the branch.
+- **Identical copies count as installed:** this covers projects that commit their skills, and those that were already restored with `npx skills`, which also copies files that `aitools.json` excludes.
+- **Local clones are recorded as their remote,** only when the tool is committed and pushed, because another machine could not get it otherwise.
+
+Not done: the equivalent of `npx skills install --frozen-lockfile`, and separate copies of an MCP server's program files for each project. Two projects that pin different versions of the same server therefore share the one restored last; `aitools` warns about it.
+
+## Related: tools that left their repository
+
+`update` used to ignore installed tools that had been renamed or removed in their repository. It now lists them and offers to uninstall them. It does not guess that a new tool is the old one renamed, because nothing in the repository says so.
 
 ## Related: more agents
 

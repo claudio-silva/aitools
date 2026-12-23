@@ -53,10 +53,12 @@ type cliArgs struct {
 	all         bool
 	dryRun      bool
 	showVersion bool
-	raw         bool
-	remove      bool
-	force       bool
-	keys        bool
+	// reuseSecrets is set when a lock file is restored
+	reuseSecrets bool
+	raw          bool
+	remove       bool
+	force        bool
+	keys         bool
 	// MCP binaries and manifest versions
 	chooseBinary, noVersionCheck bool
 	// sync
@@ -216,8 +218,8 @@ func validate(args *cliArgs) {
 	if args.syncFlagsUsed() {
 		die("--send, --receive, --overwrite, --merge, --update, --bootstrap, --auto-update, --sync-*, and --*-alias apply to sync")
 	}
-	if args.yes && cmd != "uninstall" {
-		die("--yes applies to uninstall and sync")
+	if args.yes && cmd != "uninstall" && cmd != "update" {
+		die("--yes applies to update, uninstall, and sync")
 	}
 	switch cmd {
 	case "use":
@@ -254,7 +256,7 @@ func validate(args *cliArgs) {
 	if args.all && len(args.names) > 0 {
 		die("pass tool names or --all, not both")
 	}
-	if (cmd == "install" || cmd == "uninstall") && !args.all && len(args.names) == 0 {
+	if (cmd == "install" || cmd == "uninstall") && !args.all && len(args.names) == 0 && !args.restores() {
 		die("name at least one tool, or pass --all")
 	}
 	switch cmd {
@@ -296,6 +298,11 @@ func validate(args *cliArgs) {
 	if args.keys && cmd != "update" {
 		die("--keys applies to update")
 	}
+}
+
+// restores reports whether install restores a project's lock file.
+func (a *cliArgs) restores() bool {
+	return a.command == "install" && a.local && !a.scopeGlobal && a.repo == "" && !a.all && len(a.names) == 0
 }
 
 // probeForeign checks whether name has an unrecorded presence: a skill dir
@@ -807,6 +814,7 @@ func run(argv []string) (code int) {
 		return 0
 	}
 	trashArgs = argv
+	dryRunNoted = false
 	migrateDirs()
 	if len(argv) > 0 && argv[0] == "sync-peer" {
 		cmdSyncPeer(argv[1:])
@@ -855,17 +863,28 @@ func run(argv []string) (code int) {
 
 	switch args.command {
 	case "install":
+		if args.restores() {
+			cmdRestore(args, data)
+			return 0
+		}
 		src := requireSource(args.repo)
 		cat := catalogFor(src)
 		skillNames, mcpNames := partitionTools(args, cat, data, false)
 		if args.raw && !args.all && len(mcpNames) == 0 {
 			die("--raw applies to MCP servers")
 		}
-		if args.all || len(skillNames) > 0 {
-			skillCmdInstall(args.with(skillNames, args.all), cat, skillNames, data, args.all)
-		}
-		if args.all || len(mcpNames) > 0 {
-			mcpCmdInstall(args.with(mcpNames, args.all), cat, mcpNames, data, args.all)
+		failed := attempt(func() {
+			if args.all || len(skillNames) > 0 {
+				skillCmdInstall(args.with(skillNames, args.all), cat, skillNames, data, args.all)
+			}
+			if args.all || len(mcpNames) > 0 {
+				mcpCmdInstall(args.with(mcpNames, args.all), cat, mcpNames, data, args.all)
+			}
+		})
+		// also after an error, for the tools that were installed
+		updateLock(args, data, true)
+		if failed != nil {
+			panic(failed)
 		}
 	case "list":
 		cat := catalogFor(requireSource(args.repo))
@@ -922,6 +941,24 @@ func run(argv []string) (code int) {
 		} else {
 			cat = mergedCatalog("", data)
 		}
+		retired := retiredTools(args, cat, data)
+		if len(args.names) > 0 {
+			var rest []string
+			for _, name := range args.names {
+				gone := false
+				for _, r := range retired {
+					gone = gone || namesTool([]string{name}, r.name)
+				}
+				if !gone {
+					rest = append(rest, name)
+				}
+			}
+			if len(rest) == 0 {
+				offerRemoval(retired, args, cat, data)
+				return 0
+			}
+			args.names = rest
+		}
 		skillNames, mcpNames := partitionTools(args, cat, data, receipts)
 		changed := false
 		if len(skillNames) > 0 || (len(args.names) == 0 && len(cat.skills) > 0) {
@@ -933,6 +970,8 @@ func run(argv []string) (code int) {
 		if !changed && len(args.names) == 0 {
 			fmt.Println("nothing to update")
 		}
+		updateLock(args, data, changed)
+		offerRemoval(retired, args, cat, data)
 	default:
 		die("unknown command %s; see aitools help", args.command)
 	}

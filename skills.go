@@ -897,7 +897,7 @@ func skillCmdInstall(args *cliArgs, cat *catalog, names []string, data *stateDat
 	}
 
 	if args.dryRun {
-		fmt.Println("dry-run: no files will be changed")
+		noteDryRun()
 	}
 	for _, plan := range plans {
 		verb := "installed"
@@ -1037,7 +1037,7 @@ func skillCmdUninstall(args *cliArgs, cat *catalog, names []string, data *stateD
 	removals := planRemovals(data, tools)
 	confirmLosses(removals, args)
 	if args.dryRun && len(selected) > 0 {
-		fmt.Println("dry-run: no files will be changed")
+		noteDryRun()
 	}
 	for _, s := range selected {
 		if isSymlink(s.target.SkillDir) {
@@ -1070,6 +1070,13 @@ func skillCmdUninstall(args *cliArgs, cat *catalog, names []string, data *stateD
 		}
 	}
 	finishRemovals(data, removals, args.dryRun)
+	if contains(scopes, "local") && !args.dryRun {
+		var gone []string
+		for _, s := range selected {
+			gone = append(gone, s.name)
+		}
+		unlockTools(project, "skill", append(gone, names...), platformFilter, data)
+	}
 }
 
 func skillCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData, allowEmpty bool) bool {
@@ -1158,7 +1165,7 @@ func skillCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData
 	}
 
 	if args.dryRun {
-		fmt.Println("dry-run: no files will be changed")
+		noteDryRun()
 	}
 	for _, o := range outdated {
 		skill, target := o.skill, o.target
