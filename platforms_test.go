@@ -69,7 +69,7 @@ func TestGrokMcpWritesToml(t *testing.T) {
 	fakeAgents(t, "grok")
 	cfg := mcpConfigPath("grok", "global", "")
 	writeFile(t, cfg, "[cli]\nchannel = \"stable\"\n")
-	writeServer(cfg, "srv", map[string]any{"command": "/bin/srv", "env": map[string]any{"K": "v"}})
+	writeServer("claude-code", cfg, "srv", map[string]any{"command": "/bin/srv", "env": map[string]any{"K": "v"}})
 	if tomlCommand(readFile(cfg), "srv") != "/bin/srv" || !strings.Contains(readFile(cfg), "[cli]") {
 		t.Errorf("config:\n%s", readFile(cfg))
 	}
@@ -80,7 +80,7 @@ func TestAgyMcpWritesIntoEmptyFile(t *testing.T) {
 	isolate(t)
 	cfg := mcpConfigPath("agy", "global", "")
 	writeFile(t, cfg, "")
-	writeServer(cfg, "srv", map[string]any{"command": "/bin/srv"})
+	writeServer("claude-code", cfg, "srv", map[string]any{"command": "/bin/srv"})
 	if configCommand(cfg, "srv") != "/bin/srv" {
 		t.Errorf("config:\n%s", readFile(cfg))
 	}

@@ -167,7 +167,8 @@ Examples:
 usage: aitools install [<repo>] --all [options]
 usage: aitools install --local [options]
 
-Install tools from the source repository.
+Install tools from the source repository. MCP servers are also found in the
+mcp.json, Claude Code plugin, and server.json files of a repository.
 
 With --local, the tools are also listed in the project's aitools-lock.json, at
 the version that was installed. 'aitools install --local' without tool names

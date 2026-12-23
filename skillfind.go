@@ -305,25 +305,8 @@ func (f *skillFinder) pluginPaths() []string {
 		}
 		out = append(out, filepath.Join(base, "skills"))
 	}
-	// local returns a path that is absent, or a string starting with ./
-	local := func(v any, has bool) (string, bool) {
-		s, _ := v.(string)
-		return s, !has || strings.HasPrefix(s, "./")
-	}
-	if market := readInside(f.search, ".claude-plugin/marketplace.json"); market != nil {
-		meta, _ := market["metadata"].(map[string]any)
-		v, has := meta["pluginRoot"]
-		pluginRoot, ok := local(v, has)
-		plugins, _ := market["plugins"].([]any)
-		for _, item := range plugins {
-			plugin, _ := item.(map[string]any)
-			v, has := plugin["source"]
-			source, isLocal := local(v, has)
-			base := filepath.Join(f.search, filepath.FromSlash(pluginRoot), filepath.FromSlash(source))
-			if ok && plugin != nil && isLocal && isInside(base, f.search) {
-				visit(base, plugin)
-			}
-		}
+	for _, p := range marketplacePlugins(f.search) {
+		visit(p.base, p.entry)
 	}
 	if plugin := readInside(f.search, ".claude-plugin/plugin.json"); plugin != nil {
 		visit(f.search, plugin)

@@ -252,7 +252,7 @@ func TestSyncCarriesBinaryChoices(t *testing.T) {
 	bin := src.path(".local/bin/srv")
 	writeFile(t, bin, "native")
 	cfg := mcpConfigPath("codex", "global", "")
-	writeServer(cfg, "srv", map[string]any{"command": resolve(bin)})
+	writeServer("claude-code", cfg, "srv", map[string]any{"command": resolve(bin)})
 	saveState(&stateData{Version: loadState().Version, Installs: []installEntry{{Kind: "mcp", Name: "srv", Platform: "codex",
 		Scope: "global", Source: repo, ConfigPath: resolve(cfg), BinaryPath: resolve(bin)}}})
 	saveChoice(choiceKey(repo, "srv"), "linux/amd64", "srv/tools/one")
@@ -368,7 +368,7 @@ func TestBinariesAreMadeExecutable(t *testing.T) {
 		t.Fatal("wrong execute bits after install")
 	}
 	cfg := mcpConfigPath("codex", "global", "")
-	writeServer(cfg, "srv", map[string]any{"command": resolve(bin)})
+	writeServer("claude-code", cfg, "srv", map[string]any{"command": resolve(bin)})
 	data := loadState()
 	data.Installs = append(data.Installs, installEntry{Kind: "mcp", Name: "srv", Platform: "codex", Scope: "global",
 		ConfigPath: resolve(cfg), BinaryPath: resolve(bin)})

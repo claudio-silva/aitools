@@ -1,8 +1,8 @@
 # Repository format
 
-Any git repository — or local directory — that contains skills or MCP servers is an `aitools` source. Users point the tool at it (`aitools use <repo>`, or a per-command first argument) and get `list`, `install`, `update`, and `uninstall` for everything it publishes. There is no central registry: your repository is the package index.
+Any git repository (or local directory) that contains skills or MCP servers is an `aitools` source. Users point the tool at it (`aitools use <repo>`, or a per-command first argument) and get `list`, `install`, `update`, and `uninstall` for everything it publishes. There is no central registry: your repository is the package index.
 
-The layout is free-form. No directory names are required, and no metadata is needed for the common case: a skill is found by its `SKILL.md` and installed to every platform. An optional `aitools.json` adds what a tool can't express on its own: platform limits, files placed outside the skill directory, files left out, and MCP server settings.
+The layout is free-form. No directory names are required, and no metadata is needed for the common case: a skill is found by its `SKILL.md`, an MCP server by the [standard formats](#standard-mcp-formats) that other clients read, and both are installed to every platform. An optional `aitools.json` adds what a tool can't express on its own: platform limits, files placed outside the skill directory, files left out, and MCP server settings.
 
 ## Skills
 
@@ -96,9 +96,50 @@ Three shapes, in order of how much they ship:
 
 1. **Binary server**: ship a binary; use `$BINARY` in `settings.command`. The binary is copied to `~/bin` or `~/.local/bin`. See [Binaries](#binaries).
 2. **Script server** — ship sources via `files`; use `$SERVER_DIR` in `settings` (e.g. `"command": "python3", "args": ["$SERVER_DIR/server.py"]`).
-3. **External server** — no `bin/`, no `files`; `settings` alone describes the launcher (`npx`, `uvx`, a remote `url`, …). These fit well in the root `aitools.json`.
+3. **External server:** no `bin/` and no `files`. `settings` alone describes the launcher (`npx`, `uvx`, …). These fit well in the root `aitools.json`.
+4. **Remote server:** `settings` has `url`, optional `headers`, and optional `type`: `http` (Streamable HTTP, the default) or `sse` (the deprecated HTTP+SSE transport, which only Claude Code and Grok Build support, so the server is limited to them).
 
-Placeholders in `settings` string values: `$BINARY` is the installed binary path, `$SERVER_DIR` the managed payload directory. Any other `$NAME` is filled from the environment at install time — on a TTY the user is prompted for missing values (an empty answer leaves the placeholder), and `--raw` writes placeholders as-is.
+`settings` is written in the form that each platform expects. For a server started by a command, that is the object as it is, except that `"type": "stdio"` is only kept for Claude Code. A remote server's keys are renamed:
+
+| Platform | Address | Headers | Type |
+| --- | --- | --- | --- |
+| claude-code | `url` | `headers` | `type`: `http` or `sse` |
+| codex | `url` | `http_headers` | none |
+| devin, agy | `serverUrl` | `headers` | none |
+| grok | `url` | `headers` | none |
+
+Placeholders in `settings` string values: `$BINARY` is the installed binary path, `$SERVER_DIR` the managed payload directory, and `$SERVER_DATA` a directory that the server can write to, which is kept across updates (`~/.local/share/aitools/mcp-data/<name>/`). Any other `$NAME` is filled from the environment at install time. On a terminal, the user is asked for missing values (an empty answer leaves the placeholder), and `--raw` writes placeholders as they are. `update` reuses the values that the current configuration entries have for the placeholders, wherever they are: in `env`, in a header such as `Bearer $API_KEY`, or in an argument.
+
+### Standard MCP formats
+
+Without an `aitools.json`, MCP servers are read from the formats that repositories publish for other clients:
+
+| File | Where it is read | Format |
+| --- | --- | --- |
+| `mcp.json` | The searched directory, and plugin directories | [Agent Plugins](https://agent-plugins.org): `mcpServers` |
+| `.mcp.json` | Claude Code plugin directories only; elsewhere it is usually the repository's own development configuration | Claude Code: `mcpServers` |
+| `.claude-plugin/plugin.json` | Claude Code plugin directories | `mcpServers`: an object, the path of a file, or a list of these |
+| `.claude-plugin/marketplace.json` | The searched directory | `mcpServers` of the plugins whose `source` is a local `./` path |
+| `server.json` | The searched directory, and plugin directories | [MCP Registry](https://registry.modelcontextprotocol.io) |
+
+Plugin directories are the local plugins of `marketplace.json`, and the directories up to three levels deep that have a `plugin.json` or a `.claude-plugin/plugin.json`. The searched directory is the repository root, or the directory given in the source (`owner/repo/dir`).
+
+**Choosing among definitions.** `aitools.json` takes precedence over all of these. Among the others, the searched directory comes first, then plugin directories by depth, and within a directory, the files in the order of the table. When two definitions of a name run the same command with the same arguments, or connect to the same address, the `env` or `headers` keys that the first one lacks are added from the second. Otherwise the first one is used, and a definition elsewhere in the repository can be installed by giving its directory as the source: `owner/repo/dir`.
+
+**Variables.** These are converted to `aitools` placeholders:
+
+| In the definition | Becomes |
+| --- | --- |
+| `${VAR}`, `${env:VAR}`, `${user_config.VAR}` | `$VAR`, filled at install time |
+| `${VAR:-default}` | `$VAR`, or `default` when it is not set |
+| `${PLUGIN_ROOT}`, `${CLAUDE_PLUGIN_ROOT}`, and a command starting with `./` | `$SERVER_DIR`, with the plugin's directory copied there |
+| `${PLUGIN_DATA}`, `${CLAUDE_PLUGIN_DATA}` | `$SERVER_DATA` |
+
+**`server.json`.** The server's name is the part of the registry name after the slash, without a leading or trailing `mcp`, `server`, or `mcp-server`. When nothing else is left, it is the last label of the namespace. `io.github.microsoft/playwright-mcp` is `playwright`, and `ai.perplexity/mcp-server` is `perplexity`. The first package that runs over stdio is used, pinned to its version: `npx -y <package>@<version>` for npm, `uvx <package>==<version>` for PyPI, `docker run -i --rm` with an `-e` option for each environment variable for OCI images, and `dnx <package>@<version> --yes` for NuGet. `runtimeHint` replaces the command, except for OCI images. A version that is still a template, such as `${VERSION}` (which a release process fills in before publishing to the registry), installs the latest version. Without such a package, the first `streamable-http` or `sse` remote is used. Environment variables, arguments, and headers with a `value` keep it, with `{variable}` references as placeholders. Those without a `value` are placeholders when they are required or secret, with their `default` used when they are not set, and are otherwise left out. An optional input whose value uses a variable that is neither required nor has a default is also left out.
+
+When another definition runs the package of a `server.json` (by any version), `server.json` adds the environment variables it declares to that definition instead of becoming a server of its own.
+
+Files that cannot be read, entries without a `command` or `url`, and transports other than stdio, Streamable HTTP, and SSE are skipped with a warning. They never stop the other tools of the repository from being listed.
 
 ### Binaries
 

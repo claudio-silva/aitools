@@ -77,6 +77,10 @@ func skillFingerprint(skill Skill, target Target) string {
 func mcpFingerprint(server *McpServer) string {
 	settings, _ := json.Marshal(server.Settings)
 	lines := []string{"settings " + string(settings)}
+	if len(server.Defaults) > 0 {
+		defaults, _ := json.Marshal(server.Defaults)
+		lines = append(lines, "defaults "+string(defaults))
+	}
 	if server.Binary != "" {
 		lines = append(lines, "binary "+strings.TrimSuffix(fileHash(server.Binary), "+x"))
 	}

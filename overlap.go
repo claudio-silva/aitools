@@ -563,7 +563,7 @@ func (r *removal) keep(data *stateData, dryRun bool) {
 			entry.Name, entry.ConfigPath = r.name, resolve(m.to)
 			entry.BinaryPath, entry.ServerDir = source.BinaryPath, source.ServerDir
 			if !dryRun {
-				writeServer(m.to, r.name, readServerSettings(m.from, r.name))
+				writeServer(m.platform, m.to, r.name, readServerSettings(m.from, r.name))
 			}
 		} else {
 			from, to := filepath.Join(m.from, r.name), filepath.Join(m.to, r.name)

@@ -25,9 +25,11 @@ type McpServer struct {
 	// BinaryProblem is why the manifest's binaries give this system nothing.
 	BinaryProblem string
 	Files         []manifestEntry
-	ManifestFile  string // aitools.json describing the server
-	Root          string // source repo root (local dir or cache snapshot)
-	Source        string // normalized source URL/path this server came from
+	Defaults      map[string]string // placeholder → value when it is not set
+	Format        string            // the file that describes the server, if not aitools.json
+	ManifestFile  string            // the file describing the server
+	Root          string            // source repo root (local dir or cache snapshot)
+	Source        string            // normalized source URL/path this server came from
 }
 
 func toSlice(v any, rel, key string) []any {
@@ -107,6 +109,12 @@ func serverDir(name string) string {
 	return filepath.Join(dataRoot(), "aitools", "mcp", name)
 }
 
+// serverDataDir is a directory where a server keeps data across updates
+// ($SERVER_DATA, the ${PLUGIN_DATA} of plugins).
+func serverDataDir(name string) string {
+	return filepath.Join(dataRoot(), "aitools", "mcp-data", name)
+}
+
 func collectPlaceholders(value any) []string {
 	var names []string
 	switch v := value.(type) {
@@ -162,7 +170,16 @@ func resolveSettings(server *McpServer, commandPath, payloadDir string, raw, dry
 	}
 	var names []string
 	for _, name := range collectPlaceholders(server.Settings) {
-		if name != "BINARY" && name != "SERVER_DIR" {
+		switch name {
+		case "BINARY", "SERVER_DIR":
+		case "SERVER_DATA":
+			mapping[name] = serverDataDir(server.Name)
+			if !dryRun {
+				if err := os.MkdirAll(mapping[name], 0o755); err != nil {
+					die("cannot create %s: %v", display(mapping[name]), err)
+				}
+			}
+		default:
 			names = append(names, name)
 		}
 	}
@@ -178,6 +195,10 @@ func resolveSettings(server *McpServer, commandPath, payloadDir string, raw, dry
 		if value := reuse[name]; value != "" && !isPlaceholderValue(value, name) {
 			mapping[name] = value
 			reused = append(reused, "$"+name)
+			continue
+		}
+		if value, ok := server.Defaults[name]; ok {
+			mapping[name] = value
 			continue
 		}
 		missing = append(missing, name)
@@ -488,7 +509,10 @@ func removeTomlServerFile(path, name string) {
 	writeKept(path, removeTomlServer(readFile(path), name))
 }
 
-func writeServer(path, name string, settings map[string]any) {
+// writeServer writes a server's entry in a platform's configuration, in the
+// form that platform expects.
+func writeServer(platform, path, name string, settings map[string]any) {
+	settings = platformSettings(platform, settings)
 	if strings.HasSuffix(path, ".toml") {
 		writeTomlServer(path, name, settings)
 	} else {
@@ -940,7 +964,7 @@ func mcpCmdInstall(args *cliArgs, cat *catalog, names []string, data *stateData,
 					configs = append(configs, e.ConfigPath)
 				}
 			}
-			reuse = configSecrets(configs, j.server.Name)
+			reuse = configSecrets(configs, j.server)
 		}
 		settings := resolveSettings(j.server, j.dest, j.payload, raw, args.dryRun, reuse)
 		verb := "installed"
@@ -967,7 +991,7 @@ func mcpCmdInstall(args *cliArgs, cat *catalog, names []string, data *stateData,
 			}
 			fmt.Printf("  %s %s\n", action, display(d.config))
 			if !args.dryRun {
-				writeServer(d.config, j.server.Name, settings)
+				writeServer(d.target.Platform, d.config, j.server.Name, settings)
 				recordMcpInstall(data, j.server, d.target, d.config, j.dest, j.payload)
 				saveState(data)
 			}
@@ -1217,15 +1241,35 @@ func mcpIsNewer(server *McpServer, dest, payload, config string, entry *installE
 	return false
 }
 
-// configSecrets collects the values a server has in configs.
-func configSecrets(configs []string, name string) map[string]string {
+// installedServer is the server that an install of server's name came from:
+// that of its own repository when this has one, or else server.
+func installedServer(server *McpServer, entry *installEntry) *McpServer {
+	if entry == nil || entry.Source == "" || entry.Source == server.Source {
+		return server
+	}
+	var found *McpServer
+	attempt(func() {
+		if cat := catalogs[entry.Source]; cat != nil {
+			found, _ = findMcp(cat, server.Name)
+		}
+	})
+	if found == nil {
+		return server
+	}
+	return found
+}
+
+// configSecrets collects the values that configs give the placeholders of a
+// server's settings, in env, headers, or anywhere else.
+func configSecrets(configs []string, server *McpServer) map[string]string {
 	found := map[string]string{}
+	template := canonicalSettings(server.Settings)
 	for _, config := range configs {
-		for key, value := range configEnv(config, name) {
-			cur, seen := found[key]
-			if !seen || isPlaceholderValue(cur, key) && !isPlaceholderValue(value, key) {
-				found[key] = value
-			}
+		if config == "" || !exists(config) {
+			continue
+		}
+		if entry := readServerSettings(config, server.Name); entry != nil {
+			extractValues(template, canonicalSettings(entry), found)
 		}
 	}
 	return found
@@ -1262,6 +1306,31 @@ func mcpCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData, 
 		keysOnly bool
 		to       string // the config to write, when it is another one
 	}
+	type prepared struct {
+		dest, payload       string
+		hasSecrets, settled bool
+	}
+	preparedServers := map[*McpServer]*prepared{}
+	// prepare settles a server's binary once, and returns where its files go
+	prepare := func(server *McpServer) (dest, payload string, hasSecrets, ok bool) {
+		p := preparedServers[server]
+		if p == nil {
+			p = &prepared{settled: prepareBinary(server, args, len(names) > 0)}
+			if server.Binary != "" {
+				p.dest = binaryDest(server)
+			}
+			if len(server.Files) > 0 {
+				p.payload = serverDir(server.Name)
+			}
+			for _, ph := range collectPlaceholders(server.Settings) {
+				if ph != "BINARY" && ph != "SERVER_DIR" && ph != "SERVER_DATA" {
+					p.hasSecrets = true
+				}
+			}
+			preparedServers[server] = p
+		}
+		return p.dest, p.payload, p.hasSecrets, p.settled
+	}
 	var outdated []outdatedJob
 	var current []struct {
 		server *McpServer
@@ -1285,29 +1354,28 @@ func mcpCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData, 
 		if !tracked {
 			continue
 		}
-		if !prepareBinary(server, args, len(names) > 0) {
+		if _, _, _, ok := prepare(server); !ok {
 			installedNames[server.Name] = true
 			continue
-		}
-		dest := ""
-		if server.Binary != "" {
-			dest = binaryDest(server)
-		}
-		payload := ""
-		if len(server.Files) > 0 {
-			payload = serverDir(server.Name)
-		}
-		hasSecrets := false
-		for _, ph := range collectPlaceholders(server.Settings) {
-			if ph != "BINARY" && ph != "SERVER_DIR" {
-				hasSecrets = true
-				break
-			}
 		}
 		for _, scope := range scopes {
 			pl := places{"mcp", scope, project}
 			for _, platform := range platforms {
+				server := server
 				target := makeTarget(platform, scope, project, server.Name)
+				// an install is updated from the repository it came from,
+				// which may have another server of this name
+				if other := installedServer(server, findEntry(data.Installs, target.key(server.Name), "mcp")); other != server {
+					if !contains(other.Platforms, platform) {
+						continue
+					}
+					server = other
+				}
+				dest, payload, hasSecrets, ok := prepare(server)
+				if !ok {
+					installedNames[server.Name] = true
+					continue
+				}
 				config := pl.current(data, server.Name, platform)
 				to := config
 				if !pl.settled(platform, config) {
@@ -1369,9 +1437,9 @@ func mcpCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData, 
 	if args.dryRun {
 		noteDryRun()
 	}
-	settingsByName := map[string]map[string]any{}
+	settingsByName := map[*McpServer]map[string]any{}
 	for _, j := range outdated {
-		if settingsByName[j.server.Name] != nil {
+		if settingsByName[j.server] != nil {
 			continue
 		}
 		// Keep secrets already in this server's configs, the ones being
@@ -1388,8 +1456,8 @@ func mcpCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData, 
 				configs = append(configs, e.ConfigPath)
 			}
 		}
-		reuse := configSecrets(configs, j.server.Name)
-		settingsByName[j.server.Name] = resolveSettings(j.server, j.dest, j.payload, raw, args.dryRun, reuse)
+		reuse := configSecrets(configs, j.server)
+		settingsByName[j.server] = resolveSettings(j.server, j.dest, j.payload, raw, args.dryRun, reuse)
 	}
 	copied := map[string]bool{}
 	messaged := map[string]bool{}
@@ -1410,7 +1478,7 @@ func mcpCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData, 
 			// Binary, payload, and the install record stay untouched; only the
 			// config entry is rewritten with freshly resolved secrets.
 			if !args.dryRun {
-				writeServer(j.config, j.server.Name, settingsByName[j.server.Name])
+				writeServer(j.target.Platform, j.config, j.server.Name, settingsByName[j.server])
 			}
 			restart = append(restart, j.server.Name)
 			continue
@@ -1431,7 +1499,7 @@ func mcpCmdUpdate(args *cliArgs, cat *catalog, names []string, data *stateData, 
 			copied[j.server.Name] = true
 		}
 		if !args.dryRun {
-			writeServer(j.to, j.server.Name, settingsByName[j.server.Name])
+			writeServer(j.target.Platform, j.to, j.server.Name, settingsByName[j.server])
 			recordMcpInstall(data, j.server, j.target, j.to, j.dest, j.payload)
 			saveState(data)
 		}
@@ -1509,6 +1577,12 @@ func mcpCmdAbout(args *cliArgs, cat *catalog, name string, data *stateData) {
 		{"version", formatVersion(mcpRepoMtime(server))},
 		{"platforms", strings.Join(server.Platforms, ", ")},
 		{"path", relIn(server.Root, server.Path)},
+	}
+	if server.Format != "" {
+		fields = append(fields, [2]string{"described in", relIn(server.Root, server.ManifestFile)})
+	}
+	if url, _ := canonicalSettings(server.Settings)["url"].(string); url != "" && server.Settings["command"] == nil {
+		fields = append(fields, [2]string{"remote", url})
 	}
 	if server.Binary != "" {
 		fields = append(fields, [2]string{"binary", relIn(server.Root, server.Binary)})
@@ -1597,6 +1671,9 @@ func collectInstalledMcps(args *cliArgs, cat *catalog, names []string, data *sta
 			for _, name := range all {
 				entry, hasEntry := recordedByName[name]
 				repo, inRepo := byName[name]
+				if inRepo && hasEntry {
+					repo = installedServer(repo, &entry)
+				}
 				dest := ""
 				payload := ""
 				if inRepo {

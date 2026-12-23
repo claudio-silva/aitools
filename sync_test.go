@@ -458,7 +458,7 @@ func TestSyncMcpSettingsAndPayload(t *testing.T) {
 	payload := serverDir("srv")
 	writeFile(t, filepath.Join(payload, "main.py"), "print(1)")
 	cfg := mcpConfigPath("codex", "global", "")
-	writeServer(cfg, "srv", map[string]any{
+	writeServer("claude-code", cfg, "srv", map[string]any{
 		"command": resolve(bin),
 		"args":    []any{filepath.Join(payload, "main.py")},
 		"env":     map[string]any{"API_KEY": "sk-secret", "OTHER": "$UNSET"},
@@ -552,7 +552,7 @@ func TestSyncCarriesStashOnward(t *testing.T) {
 	data := loadState()
 	for _, p := range []string{"claude-code", "codex"} {
 		cfg := mcpConfigPath(p, "global", "")
-		writeServer(cfg, "srv", map[string]any{"command": resolve(bin)})
+		writeServer("claude-code", cfg, "srv", map[string]any{"command": resolve(bin)})
 		data.Installs = append(data.Installs, installEntry{Kind: "mcp", Name: "srv", Platform: p, Scope: "global",
 			ConfigPath: resolve(cfg), BinaryPath: resolve(bin)})
 	}

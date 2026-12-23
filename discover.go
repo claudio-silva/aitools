@@ -125,6 +125,14 @@ func discover(root, sub, srcURL string) ([]Skill, []*McpServer) {
 		}
 		addMcp(parseMcpManifest(data, rel, name, dir, repo.path, root, srcURL), rel)
 	}
+	taken := map[string]bool{}
+	for name := range mcpNames {
+		taken[name] = true
+	}
+	for name := range repo.mcps {
+		taken[name] = true // also outside the searched directory
+	}
+	mcps = append(mcps, standardMcps(root, search, srcURL, taken)...)
 	return skills, mcps
 }
 
@@ -351,6 +359,7 @@ func parseMcpManifest(data map[string]any, rel, name, dir, manifestFile, root, s
 	if !ok || len(settings) == 0 {
 		die("%s: settings must be a non-empty object", rel)
 	}
+	platforms = transportPlatforms(canonicalSettings(settings), platforms)
 	message := ""
 	if v, has := data["message"]; has {
 		s, ok := v.(string)

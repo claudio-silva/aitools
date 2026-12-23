@@ -594,7 +594,7 @@ func (pl *planner) planMcp(item bundleItem, target Target, scope []string, data 
 				makeExecutable(p)
 			}
 		}
-		writeServer(config, item.Name, settings)
+		writeServer(target.Platform, config, item.Name, settings)
 		dropInstall(data, item.Name, target, "mcp")
 		data.Installs = append(data.Installs, installEntry{
 			Kind: "mcp", Name: item.Name, Platform: target.Platform, Scope: "global",

@@ -5,7 +5,7 @@
 `aitools` is a unified CLI for managing the tools and configuration of your AI coding agents, wherever they run.
 
 - **Skills:** install, update, and uninstall skills from any repository, regardless of its layout.
-- **MCP servers:** manage server installations, configurations, and secrets.
+- **MCP servers:** install servers straight from their own repositories, which already describe them in standard formats, and manage their configurations and secrets.
 - **Global rules:** keep your agent-wide instructions consistent across agents and machines.
 - **Remote sync:** synchronize your setup across machines over SSH.
 
@@ -24,6 +24,16 @@ Later, update everything that has a newer version:
 ```sh
 aitools update                # check the repositories, and update the installed tools
 ```
+
+### MCP servers from their own repositories
+
+Install an MCP server from the repository that publishes it, for every agent at once:
+
+```sh
+aitools install perplexityai/modelcontextprotocol perplexity
+```
+
+`aitools` reads the definitions that the repository already has for other clients, asks for the API key, and writes each agent's configuration in that agent's own format.
 
 ### Develop your own tools
 
@@ -52,6 +62,7 @@ aitools sync dev@devbox.example.com --send --merge
   - [One tool manager for all your agents](#one-tool-manager-for-all-your-agents)
   - [Aware of what your agents share](#aware-of-what-your-agents-share)
   - [Any repository can be a tool repository](#any-repository-can-be-a-tool-repository)
+  - [MCP servers without extra configuration](#mcp-servers-without-extra-configuration)
   - [Made for tool developers too](#made-for-tool-developers-too)
   - [Your tools follow you across machines](#your-tools-follow-you-across-machines)
 - [Features](#features)
@@ -125,7 +136,24 @@ There is no central registry to depend on, no account to create, and no mandator
 
 Install tools directly from public and private repositories on GitHub, GitLab, Bitbucket, or your own Git server, or from a local directory. Use existing community skill repositories, maintain your own personal toolbox, or publish a collection of skills and MCP servers for others to install.
 
-Standard skills work without additional configuration. An `aitools.json` manifest describes MCP servers and enables more advanced installations, including agent-specific files and custom installation layouts.
+Standard skills, and MCP servers described in [standard formats](#mcp-servers-without-extra-configuration), work without additional configuration. An optional `aitools.json` manifest enables more advanced installations, including agent-specific files, custom installation layouts, and MCP servers that ship native binaries.
+
+### MCP servers without extra configuration
+
+Every agent configures MCP servers in its own file and format, so MCP server repositories describe their servers in formats meant for other clients. `aitools` reads these formats, so that the servers described in them can be installed from their own repositories:
+
+- **`mcp.json`** of [Agent Plugins](https://agent-plugins.org).
+- **Claude Code plugins and marketplaces:** a plugin's `.mcp.json`, and the `mcpServers` of `plugin.json` and `marketplace.json`.
+- **`server.json`** of the [MCP Registry](https://registry.modelcontextprotocol.io): its npm, PyPI, Docker, and NuGet packages, or its remote endpoints.
+
+What `aitools` adds to these definitions:
+
+- **One install for every agent:** the same server is written to Codex, Claude Code, Devin, Antigravity, and Grok Build, each in its own format. This includes remote servers, whose address and headers each agent names differently.
+- **Secrets:** API keys referenced as `${VAR}`, or declared as required in `server.json`, are taken from the environment or asked for, and kept when the server is updated.
+- **Combined definitions:** when a repository describes the same server in several places, such as a plain `mcp.json` and a marketplace entry that adds the API key, `aitools` combines them.
+- **Updates and lock files:** servers installed this way are updated with `aitools update` and recorded in [project lock files](#the-lock-file), like any other tool.
+
+`aitools.json` is still read first, and takes precedence when a repository has both.
 
 ### Made for tool developers too
 
@@ -168,6 +196,7 @@ Your machines can run different operating systems and architectures without requ
 | **Flexible tool sources** | Public and private repositories on GitHub, GitLab, Bitbucket, and other Git servers, and local directories, with no mandatory structure. |
 | **Tool development** | Use a working folder as the source, and update all your agents after each change. |
 | **All kinds of MCP servers** | Install servers that ship a native binary or scripts, run an external command, or connect to a remote URL. |
+| **Standard MCP formats** | Install MCP servers from repositories that describe them in `mcp.json`, Claude Code plugins, or `server.json`, with no `aitools.json`. |
 | **Secret management** | Read API keys from environment variables or request them during installation. |
 | **Shared global rules** | Keep one rules file, and link or copy it to every agent. |
 | **Bidirectional SSH sync** | Synchronize managed tools, MCP secrets, and global rules between machines. |
@@ -192,6 +221,7 @@ The main difference is scope: `npx skills` focuses on skill discovery, installat
 | --- | --- | --- |
 | Skill management | ✅ | ✅ |
 | MCP server management | ✅ | ❌ |
+| MCP servers from `mcp.json`, Claude Code plugins, and `server.json` | ✅ | ❌ |
 | Native MCP binary installation | ✅ | ❌ |
 | MCP secret synchronization | ✅ | ❌ |
 | Global rules management and synchronization | ✅ | ❌ |
@@ -253,7 +283,7 @@ aitools sync dev              # send them to a remote machine (a saved sync alia
 
 To share your tools, push the folder to a Git server. Others can then use it as their source with `aitools use owner/repo`.
 
-Standard skills require only a `SKILL.md` file and their supporting resources. For MCP servers and more advanced installations, the `aitools.json` manifest provides control over configuration, binaries, scripts, supported agents, and installation destinations.
+Standard skills require only a `SKILL.md` file and their supporting resources. An MCP server that is already described in `mcp.json`, a Claude Code plugin, or `server.json` needs nothing more. For other MCP servers and more advanced installations, the `aitools.json` manifest provides control over configuration, binaries, scripts, supported agents, and installation destinations.
 
 See [ABOUT.md](ABOUT.md) for the complete specification, including tool discovery, manifests, variables, and safety checks.
 
